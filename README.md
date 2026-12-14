@@ -135,7 +135,7 @@ Press `Ctrl-C` (or send `SIGTERM`, or close the terminal) to stop. The program w
 
 | Variable | Effect |
 |----------|--------|
-| `HEARING_MONITOR_DEVICE` | ALSA capture device on the Pi (default `plughw:0,0`) |
+| `HEARING_MONITOR_DEVICE` | ALSA capture device on the Pi (default `plughw:0,0`). Use a `plughw:N,0` device: it converts to the 16-bit mono the program reads, and a raw `hw:` device is refused |
 | `HEARING_MONITOR_SEED` | Fixed seed for the simulation, so every run shows the same levels |
 
 ## How It Works

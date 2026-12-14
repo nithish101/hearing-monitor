@@ -72,6 +72,24 @@ jobs:
           fi
           grep -q "Audio capture stopped because of an error" err.log
 
+      # A device that cannot give 16-bit mono must be refused, not read
+      # into a buffer sized for it.
+      - name: Device without 16-bit mono is refused
+        run: |
+          cp tests/alsa/stereo-only.asoundrc ~/.asoundrc
+          set +e
+          HEARING_MONITOR_DEVICE=stereoonly timeout -k 5 10 \
+            ./tests/bin/hearing_monitor_pi > run.log 2> err.log
+          status=$?
+          set -e
+          rm ~/.asoundrc
+          cat err.log
+          if [ "$status" -ne 1 ]; then
+            echo "expected exit status 1, got $status"
+            exit 1
+          fi
+          grep -q "cannot capture 16-bit mono" err.log
+
       # ALSA's "null" device captures silence, which runs the real capture
       # loop end to end: readings arrive, sit at the 30 dB floor, add no
       # dose, and Ctrl-C stops the program cleanly.

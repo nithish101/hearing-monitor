@@ -97,17 +97,47 @@ static int alsa_init(snd_pcm_t **handle_out, unsigned int *rate_out)
     }
 
     snd_pcm_hw_params_alloca(&params);
-    snd_pcm_hw_params_any(handle, params);
-    snd_pcm_hw_params_set_access(handle, params, SND_PCM_ACCESS_RW_INTERLEAVED);
-    snd_pcm_hw_params_set_format(handle, params, SND_PCM_FORMAT_S16_LE);
-    snd_pcm_hw_params_set_channels(handle, params, ALSA_CHANNELS);
-    snd_pcm_hw_params_set_rate_near(handle, params, &rate, &dir);
 
+    /*
+     * The capture buffer holds 16-bit mono frames, so the device must
+     * deliver exactly that.  A raw "hw:" device for an I2S microphone
+     * usually offers only 32-bit stereo; reading it into this buffer
+     * would write past its end, so refuse it instead.  "plughw:" devices
+     * convert to any format and always work.
+     */
+    if (snd_pcm_hw_params_any(handle, params) < 0 ||
+        snd_pcm_hw_params_set_access(handle, params, SND_PCM_ACCESS_RW_INTERLEAVED) < 0 ||
+        snd_pcm_hw_params_set_format(handle, params, SND_PCM_FORMAT_S16_LE) < 0 ||
+        snd_pcm_hw_params_set_channels(handle, params, ALSA_CHANNELS) < 0) {
+        fprintf(stderr, "audio: ALSA device %s cannot capture 16-bit mono; "
+                        "use a plughw: device such as plughw:1,0\n", device);
+        snd_pcm_close(handle);
+        return -1;
+    }
+    if (snd_pcm_hw_params_set_rate_near(handle, params, &rate, &dir) < 0 || rate == 0) {
+        fprintf(stderr, "audio: ALSA device %s has no usable sample rate\n", device);
+        snd_pcm_close(handle);
+        return -1;
+    }
+
+    /* The period size is only a hint; reads never ask for more than the buffer */
     snd_pcm_uframes_t frames = ALSA_FRAMES;
     snd_pcm_hw_params_set_period_size_near(handle, params, &frames, &dir);
 
     if (snd_pcm_hw_params(handle, params) < 0) {
         fprintf(stderr, "audio: failed to set ALSA hardware parameters\n");
+        snd_pcm_close(handle);
+        return -1;
+    }
+
+    /* Read back what the device agreed to, rather than trusting the requests */
+    snd_pcm_format_t format;
+    unsigned int channels = 0;
+    if (snd_pcm_hw_params_get_format(params, &format) < 0 || format != SND_PCM_FORMAT_S16_LE ||
+        snd_pcm_hw_params_get_channels(params, &channels) < 0 || channels != ALSA_CHANNELS ||
+        snd_pcm_hw_params_get_rate(params, &rate, &dir) < 0 || rate == 0) {
+        fprintf(stderr, "audio: ALSA device %s did not accept 16-bit mono; "
+                        "use a plughw: device such as plughw:1,0\n", device);
         snd_pcm_close(handle);
         return -1;
     }
@@ -142,7 +172,12 @@ void *audio_thread_func(void *arg)
         return NULL;
     }
 
-    int16_t *buffer = malloc(ALSA_FRAMES * ALSA_CHANNELS * sizeof(int16_t));
+    /*
+     * Zeroed, because ALSA's "null" device (used in CI) reports frames
+     * without writing any samples; with malloc the level would be read
+     * from whatever the allocator left there.
+     */
+    int16_t *buffer = calloc((size_t)ALSA_FRAMES * ALSA_CHANNELS, sizeof(int16_t));
     if (!buffer) {
         fprintf(stderr, "audio: malloc failed\n");
         snd_pcm_close(handle);
