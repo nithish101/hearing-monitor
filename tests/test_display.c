@@ -143,7 +143,7 @@ static void test_dashboard_alert_levels(void)
     view.dose = 140.0;
     view.time_left = 0.0;
     render(&view, text, sizeof(text));
-    CHECK(strstr(text, "DAILY LIMIT REACHED") != NULL);
+    CHECK(strstr(text, "LIMIT REACHED — TAKE A BREAK") != NULL);
     CHECK(strstr(text, "140.0%") != NULL);
     CHECK(strstr(text, "limit reached") != NULL);
     CHECK(strstr(text, "at this level") == NULL);   /* nothing left to count down */
@@ -176,43 +176,85 @@ static void test_counted_level_reads_loud(void)
     CHECK(strstr(text, "MODERATE") == NULL);
 }
 
-/* Count terminal columns: one per character, two for the headphone emoji */
+/*
+ * Count terminal columns: one per character, two for emoji.  The status
+ * icons ✅ ⛔ ⏳ are three-byte characters that terminals also draw two
+ * columns wide; ⚠ is drawn one column wide.
+ */
 static size_t columns(const char *line, size_t len)
 {
     size_t cols = 0;
-    for (size_t i = 0; i < len; i++) {
+    for (size_t i = 0; i < len; ) {
         unsigned char c = (unsigned char)line[i];
-        if ((c & 0xC0) == 0x80)
-            continue;                   /* UTF-8 continuation byte */
-        cols += (c >= 0xF0) ? 2 : 1;    /* 4-byte sequences are emoji */
+        unsigned long cp;
+        size_t n;
+        if (c < 0x80)      { cp = c;        n = 1; }
+        else if (c < 0xE0) { cp = c & 0x1F; n = 2; }
+        else if (c < 0xF0) { cp = c & 0x0F; n = 3; }
+        else               { cp = c & 0x07; n = 4; }
+        for (size_t k = 1; k < n && i + k < len; k++)
+            cp = (cp << 6) | ((unsigned char)line[i + k] & 0x3F);
+        i += n;
+        if (cp == 0xFE0F)
+            continue;                   /* emoji presentation selector */
+        cols += (cp >= 0x1F000 || cp == 0x2705 || cp == 0x26D4 || cp == 0x23F3) ? 2 : 1;
     }
     return cols;
 }
 
-/* The box edges line up, and the dose line stays inside the box */
-static void test_layout_fits_the_box(void)
+/* Widest line of a render, and the width of the box's top border */
+static void measure(const char *text, size_t *border, size_t *title, size_t *widest)
 {
-    char text[8192];
-    DashboardView view = sample_view();
-    view.dose = 143.0;
-    render(&view, text, sizeof(text));
-
-    size_t border = 0, title = 0, dose = 0;
-    for (char *line = text; *line; ) {
-        char *end = strchr(line, '\n');
+    *border = *title = *widest = 0;
+    for (const char *line = text; *line; ) {
+        const char *end = strchr(line, '\n');
         size_t len = end ? (size_t)(end - line) : strlen(line);
-        if (strstr(line, "╔") && strstr(line, "╔") < line + len)
-            border = columns(line, len);
-        else if (strstr(line, "HEARING STRAIN") && strstr(line, "HEARING STRAIN") < line + len)
-            title = columns(line, len);
-        else if (strstr(line, "Daily dose:") && strstr(line, "Daily dose:") < line + len)
-            dose = columns(line, len);
+        size_t cols = columns(line, len);
+        const char *top = strstr(line, "╔");
+        const char *head = strstr(line, "HEARING STRAIN");
+        if (top && top < line + len)
+            *border = cols;
+        else if (head && head < line + len)
+            *title = cols;
+        else if (strstr(line, "║") && strstr(line, "║") < line + len && cols > *widest)
+            *widest = cols;
         if (!end) break;
         line = end + 1;
     }
-    CHECK(border > 0);
-    CHECK(title == border);
-    CHECK(dose > 0 && dose <= border);
+}
+
+/* The box edges line up, and no row in any state runs past the box */
+static void test_layout_fits_the_box(void)
+{
+    struct { int has_reading; double dose; double time_left; float db; double age; } cases[] = {
+        { 0,   0.0, INFINITY,              0.0f,  0.0 },   /* waiting      */
+        { 1,  12.3, 2.0 * 3600.0,         91.0f,  0.0 },   /* OK           */
+        { 1,   1.0, 59.0 * 60.0 + 59.0,  105.0f,  0.0 },   /* loud, < 1 h  */
+        { 1,  65.0, 3.0 * 3600.0,         88.0f,  0.0 },   /* warning      */
+        { 1,  85.0, 1800.0,               99.0f,  0.0 },   /* danger       */
+        { 1, 143.0, 0.0,                 101.0f,  0.0 },   /* limit        */
+        { 1,   5.0, INFINITY,             62.0f,  0.0 },   /* quiet        */
+        { 1,  85.0, 1800.0,               99.0f, 3725.0 }, /* stale        */
+    };
+    char text[8192];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        DashboardView view = sample_view();
+        view.has_reading = cases[i].has_reading;
+        view.dose        = cases[i].dose;
+        view.time_left   = cases[i].time_left;
+        view.db          = cases[i].db;
+        view.elapsed     = 9.0 * 3600.0 + 59.0 * 60.0 + 59.0;
+        view.reading_age = cases[i].age;
+        render(&view, text, sizeof(text));
+
+        size_t border, title, widest;
+        measure(text, &border, &title, &widest);
+        CHECK(border > 0);
+        CHECK(title == border);
+        CHECK(widest > 0 && widest <= border);
+        if (widest > border)
+            fprintf(stderr, "  case %zu: a row is %zu columns, the box %zu\n", i, widest, border);
+    }
 }
 
 /* A hardware warning stays on screen after the screen is cleared */

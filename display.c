@@ -142,12 +142,14 @@ void display_dashboard(FILE *out, const DashboardView *view)
         else if (view->db >= DOSE_THRESHOLD_DB)  fputs("   " YELLOW "🟡 LOUD" RESET, out);
         else if (view->db >= 70.0f)              fputs("   " GREEN "🟢 MODERATE" RESET, out);
         else                                     fputs("   " DIM "🔵 QUIET" RESET, out);
+        fputs("\n", out);
+
+        /* On its own row, so the dB row stays inside the box */
         if (view->reading_age > DISPLAY_STALE_SECONDS) {
             char age_buf[64];
             format_duration(view->reading_age, age_buf, sizeof(age_buf));
-            fprintf(out, "   " YELLOW "(no new reading for %s)" RESET, age_buf);
+            fprintf(out, "  ║  " YELLOW "              no new reading for %s" RESET "\n", age_buf);
         }
-        fputs("\n", out);
     }
 
     /* Dose bar: share of the day's NIOSH allowance used so far */
@@ -183,13 +185,13 @@ void display_dashboard(FILE *out, const DashboardView *view)
     if (!view->has_reading)
         fputs(DIM "  ⏳  WAITING FOR THE FIRST READING  " RESET, out);
     else if (view->dose >= 100.0)
-        fputs(BOLD BG_RED WHITE "  🛑  DAILY LIMIT REACHED — TAKE A BREAK  " RESET, out);
+        fputs(BOLD BG_RED WHITE "  🛑  LIMIT REACHED — TAKE A BREAK  " RESET, out);
     else if (view->dose >= ALERT_DANGER)
         fputs(BOLD RED "  ⛔  DANGER — HIGH EXPOSURE  " RESET, out);
     else if (view->dose >= ALERT_WARNING)
         fputs(BOLD YELLOW "  ⚠   WARNING — MODERATE EXPOSURE  " RESET, out);
     else if (view->time_left < ALERT_TIME_LEFT_SECONDS)
-        fprintf(out, BOLD YELLOW "  ⚠   LOUD — LIMIT IN %s AT THIS LEVEL  " RESET, time_buf);
+        fprintf(out, BOLD YELLOW "  ⚠   LOUD — LIMIT IN %s  " RESET, time_buf);
     else
         fputs(BOLD GREEN "  ✅  OK — LOW EXPOSURE SO FAR  " RESET, out);
     fputs("\n", out);
