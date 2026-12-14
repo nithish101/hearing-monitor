@@ -6,6 +6,9 @@
  * not share hidden global state and tests can replay a fixed seed.
  */
 
+#include <errno.h>
+#include <stdlib.h>
+
 #include "sim.h"
 
 #define SIM_DEFAULT_SEED  0x9E3779B9u
@@ -63,4 +66,19 @@ float sim_next(SimState *state)
 
     state->level = SIM_EMA_ALPHA * raw + (1.0f - SIM_EMA_ALPHA) * state->level;
     return state->level;
+}
+
+int sim_parse_seed(const char *text, uint32_t *seed)
+{
+    if (!text || *text < '0' || *text > '9')
+        return -1;                      /* also rejects "-1", " 7", "" */
+
+    errno = 0;
+    char *end = NULL;
+    unsigned long long value = strtoull(text, &end, 10);
+    if (errno != 0 || *end != '\0' || value == 0 || value > 0xFFFFFFFFull)
+        return -1;
+
+    *seed = (uint32_t)value;
+    return 0;
 }

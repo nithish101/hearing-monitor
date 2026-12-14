@@ -42,4 +42,17 @@ void sim_init(SimState *state, uint32_t seed);
  */
 float sim_next(SimState *state);
 
+/*
+ * sim_parse_seed - read a seed such as the HEARING_MONITOR_SEED value
+ *
+ * Accepts a whole decimal number from 1 to 4294967295, so a typo ("7x")
+ * or an out-of-range value is reported instead of quietly replaying a
+ * different run.
+ *
+ * @param text  The text to read
+ * @param seed  Receives the seed on success
+ * @return      0 on success, -1 if the text is not a valid seed
+ */
+int sim_parse_seed(const char *text, uint32_t *seed);
+
 #endif /* SIM_H */

@@ -78,8 +78,27 @@ static void test_zero_seed(void)
     CHECK(moved);
 }
 
+/* Seeds are whole numbers in range; anything else is refused */
+static void test_parse_seed(void)
+{
+    uint32_t seed = 0;
+    CHECK(sim_parse_seed("7", &seed) == 0 && seed == 7);
+    CHECK(sim_parse_seed("2025", &seed) == 0 && seed == 2025);
+    CHECK(sim_parse_seed("4294967295", &seed) == 0 && seed == 4294967295u);
+
+    const char *bad[] = { "", "abc", "7x", " 7", "-1", "0", "4294967296",
+                          "99999999999999999999999", "1.5" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        seed = 123;
+        CHECK(sim_parse_seed(bad[i], &seed) == -1);
+        CHECK(seed == 123);             /* left alone on failure */
+    }
+    CHECK(sim_parse_seed(NULL, &seed) == -1);
+}
+
 int main(void)
 {
+    test_parse_seed();
     test_first_reading_in_range();
     test_long_run_in_range();
     test_steps_are_smooth();

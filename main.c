@@ -39,6 +39,7 @@
 #include "audio.h"
 #include "processing.h"
 #include "gpio.h"
+#include "sim.h"
 
 /* ── Terminal control ───────────────────────────────────────────────── */
 
@@ -146,6 +147,17 @@ static void stop_signal_thread(pthread_t tid)
 int main(void)
 {
     pthread_t audio_tid, proc_tid;
+
+    /* ── Check options before anything starts ────────────────────── */
+#ifndef RASPBERRY_PI
+    const char *seed_text = getenv("HEARING_MONITOR_SEED");
+    uint32_t seed;
+    if (seed_text && seed_text[0] && sim_parse_seed(seed_text, &seed) != 0) {
+        fprintf(stderr, "error: HEARING_MONITOR_SEED must be a whole number "
+                        "from 1 to 4294967295, not \"%s\"\n", seed_text);
+        return 2;
+    }
+#endif
 
     /* ── Initialize shared data ──────────────────────────────────── */
     if (shared_init(&shared) != 0) {
