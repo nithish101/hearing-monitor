@@ -56,11 +56,12 @@ TEST_CFLAGS += -fsanitize=$(SANITIZE) -fno-sanitize-recover=all
 endif
 TEST_DIR    = tests/bin
 TESTS       = $(TEST_DIR)/test_sim $(TEST_DIR)/test_dose $(TEST_DIR)/test_display \
-              $(TEST_DIR)/test_pipeline
+              $(TEST_DIR)/test_pipeline $(TEST_DIR)/test_level
 
 $(TEST_DIR)/test_sim: tests/test_sim.c sim.c sim.h tests/check.h
 $(TEST_DIR)/test_dose: tests/test_dose.c dose.c dose.h tests/check.h
 $(TEST_DIR)/test_display: tests/test_display.c display.c dose.c display.h dose.h shared.h tests/check.h
+$(TEST_DIR)/test_level: tests/test_level.c audio.c sim.c shared.c $(HEADERS) tests/check.h
 $(TEST_DIR)/test_pipeline: tests/test_pipeline.c processing.c audio.c sim.c dose.c shared.c \
                            $(HEADERS) tests/check.h
 

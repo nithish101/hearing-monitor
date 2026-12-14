@@ -4,9 +4,10 @@
  * This module implements the producer side of the producer-consumer pattern.
  *
  * On Raspberry Pi (RASPBERRY_PI defined):
- *   Reads raw PCM audio from an I2S MEMS microphone via ALSA, computes
- *   the RMS amplitude of each captured buffer, and converts it to a
- *   decibel value using 20 * log10(rms / reference).
+ *   Reads PCM audio from an I2S MEMS microphone via ALSA continuously.
+ *   Each reading is the RMS level of a full sample interval of audio
+ *   (about 44,100 frames), so a loud moment anywhere in that second
+ *   counts, and the capture buffer never overruns between readings.
  *
  * On other platforms (simulation mode):
  *   Generates realistic dB readings with the model in sim.c, which smooths
@@ -18,13 +19,13 @@
  *     the mutex, holding it only for those few writes.
  *   - Errors call shared_stop(shared, 1), which stops every thread and
  *     makes main exit with a failure status.
- *   - Between samples the thread waits on shared->changed with a timeout,
- *     so a shutdown wakes it at once instead of after its sleep.
+ *   - The Pi capture checks for shutdown after every period it reads
+ *     (about 23 ms); the simulation waits on shared->changed between
+ *     readings, so a shutdown wakes it at once.
  */
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
 #include <math.h>
 
 #ifdef RASPBERRY_PI
@@ -39,6 +40,22 @@
 #include "audio.h"
 #include "sim.h"
 
+/* ── Level conversion (every build) ─────────────────────────────────── */
+
+float audio_level_db(double mean_square)
+{
+    /* Written as !(x > 0) so NaN and silence both hit the floor */
+    if (!(mean_square > 0.0))
+        return (float)AUDIO_DB_FLOOR;
+
+    double rms = sqrt(mean_square);
+    double db  = 20.0 * log10(rms / AUDIO_FULL_SCALE) + AUDIO_FULL_SCALE_SPL;
+
+    if (db < AUDIO_DB_FLOOR)
+        db = AUDIO_DB_FLOOR;
+    return (float)db;
+}
+
 /* ══════════════════════════════════════════════════════════════════════
  *  RASPBERRY PI: ALSA I2S Microphone Capture
  * ══════════════════════════════════════════════════════════════════════ */
@@ -46,32 +63,36 @@
 #ifdef RASPBERRY_PI
 
 /*
- * Reference amplitude for dB conversion.  For a 16-bit signed signal
- * the theoretical maximum amplitude is 32768.  We use this as 0 dBFS
- * (decibels relative to full scale).
+ * capture_device - the ALSA device to open
+ *
+ * HEARING_MONITOR_DEVICE overrides ALSA_DEVICE, because the I2S mic is
+ * not always card 0 (HDMI or the headphone jack often take that slot).
+ * `arecord -l` lists the cards.
  */
-#define DB_REF  32768.0f
-
-/*
- * Floor value to prevent log10(0) when the mic reads silence.
- */
-#define DB_FLOOR  30.0f
+static const char *capture_device(void)
+{
+    const char *device = getenv("HEARING_MONITOR_DEVICE");
+    return (device && device[0]) ? device : ALSA_DEVICE;
+}
 
 /*
  * alsa_init - open and configure the ALSA capture device
  *
  * @param handle_out  Receives the opened PCM handle
+ * @param rate_out    Receives the sample rate the device actually uses
  * @return            0 on success, -1 on failure
  */
-static int alsa_init(snd_pcm_t **handle_out)
+static int alsa_init(snd_pcm_t **handle_out, unsigned int *rate_out)
 {
     snd_pcm_t *handle;
     snd_pcm_hw_params_t *params;
     unsigned int rate = ALSA_RATE;
-    int dir;
+    int dir = 0;
+    const char *device = capture_device();
 
-    if (snd_pcm_open(&handle, ALSA_DEVICE, SND_PCM_STREAM_CAPTURE, 0) < 0) {
-        fprintf(stderr, "audio: failed to open ALSA device %s\n", ALSA_DEVICE);
+    if (snd_pcm_open(&handle, device, SND_PCM_STREAM_CAPTURE, 0) < 0) {
+        fprintf(stderr, "audio: failed to open ALSA device %s "
+                        "(set HEARING_MONITOR_DEVICE to choose another)\n", device);
         return -1;
     }
 
@@ -92,39 +113,19 @@ static int alsa_init(snd_pcm_t **handle_out)
     }
 
     *handle_out = handle;
+    *rate_out   = rate;
     return 0;
 }
 
 /*
- * compute_db - calculate dB SPL from a buffer of 16-bit PCM samples
- *
- * Steps:
- *   1. Compute sum of squares across all samples
- *   2. Divide by sample count to get mean square
- *   3. Take square root for RMS amplitude
- *   4. Convert to decibels: 20 * log10(rms / reference)
- *   5. Clamp to DB_FLOOR to avoid nonsensical negative values
+ * still_running - read shared->running under the lock
  */
-static float compute_db(const int16_t *buf, int nframes)
+static int still_running(SharedData *shared)
 {
-    double sum_sq = 0.0;
-
-    for (int i = 0; i < nframes; i++) {
-        double sample = (double)buf[i];
-        sum_sq += sample * sample;
-    }
-
-    double rms = sqrt(sum_sq / (double)nframes);
-
-    if (rms < 1.0)
-        return DB_FLOOR;
-
-    float db = 20.0f * log10f((float)(rms / DB_REF)) + 94.0f;
-
-    /* 94 dBSPL offset: 0 dBFS ≈ 94 dBSPL for a typical MEMS mic */
-    if (db < DB_FLOOR) db = DB_FLOOR;
-
-    return db;
+    pthread_mutex_lock(&shared->lock);
+    int running = shared->running;
+    pthread_mutex_unlock(&shared->lock);
+    return running;
 }
 
 /* ── Thread Entry Point (ALSA) ──────────────────────────────────────── */
@@ -133,8 +134,9 @@ void *audio_thread_func(void *arg)
 {
     SharedData *shared = (SharedData *)arg;
     snd_pcm_t *handle = NULL;
+    unsigned int rate = 0;
 
-    if (alsa_init(&handle) != 0) {
+    if (alsa_init(&handle, &rate) != 0) {
         fprintf(stderr, "audio: ALSA init failed, thread exiting\n");
         shared_stop(shared, 1);
         return NULL;
@@ -148,33 +150,72 @@ void *audio_thread_func(void *arg)
         return NULL;
     }
 
-    while (1) {
-        snd_pcm_sframes_t rc = snd_pcm_readi(handle, buffer, ALSA_FRAMES);
+    /* One reading covers a whole sample interval of audio */
+    long frames_per_reading = (long)((double)rate * SAMPLE_INTERVAL_S);
+    if (frames_per_reading < 1)
+        frames_per_reading = 1;
 
-        if (rc == -EPIPE) {
-            /* Buffer overrun — recover and try again */
-            snd_pcm_prepare(handle);
-            continue;
-        } else if (rc < 0) {
-            fprintf(stderr, "audio: read error: %s\n", snd_strerror((int)rc));
-            shared_stop(shared, 1);
-            break;
-        } else if (rc == 0) {
-            /* No frames yet; computing RMS over 0 samples would divide by 0 */
-            continue;
+    int running = 1;
+    while (running) {
+        double started = monotonic_seconds();
+        double sum_sq  = 0.0;
+        long   counted = 0;
+
+        while (counted < frames_per_reading) {
+            snd_pcm_sframes_t rc = snd_pcm_readi(handle, buffer, ALSA_FRAMES);
+
+            if (rc < 0) {
+                /*
+                 * snd_pcm_recover handles an overrun (-EPIPE) and a
+                 * suspend (-ESTRPIPE); anything it cannot recover from
+                 * stops the program with an error.
+                 */
+                int err = snd_pcm_recover(handle, (int)rc, 1);
+                if (err < 0) {
+                    fprintf(stderr, "audio: read error: %s\n", snd_strerror(err));
+                    shared_stop(shared, 1);
+                    running = 0;
+                    break;
+                }
+                continue;
+            }
+
+            long samples = (long)rc * ALSA_CHANNELS;
+            for (long i = 0; i < samples; i++) {
+                double sample = (double)buffer[i];
+                sum_sq += sample * sample;
+            }
+            counted += (long)rc;
+
+            if (!still_running(shared)) {
+                running = 0;
+                break;
+            }
         }
 
-        float db = compute_db(buffer, (int)rc);
-
-        if (!shared_publish(shared, db, monotonic_seconds()))
+        if (!running || counted == 0)
             break;
 
-        if (!wait_while_running(shared, SAMPLE_INTERVAL_US))
+        double mean_square = sum_sq / ((double)counted * ALSA_CHANNELS);
+        if (!shared_publish(shared, audio_level_db(mean_square), monotonic_seconds()))
             break;
+
+        /*
+         * A real microphone delivers frames in real time, so capturing a
+         * reading already took a sample interval.  A device that returns
+         * frames instantly (ALSA's "null" device, used in CI) would spin;
+         * wait out the rest of the interval in that case.
+         */
+        double spent = monotonic_seconds() - started;
+        if (spent < SAMPLE_INTERVAL_S / 2.0) {
+            long rest_us = (long)((SAMPLE_INTERVAL_S - spent) * 1e6);
+            if (!wait_while_running(shared, rest_us))
+                break;
+        }
     }
 
     free(buffer);
-    snd_pcm_drain(handle);
+    snd_pcm_drop(handle);       /* discard what is left; drain would wait for more */
     snd_pcm_close(handle);
 
     return NULL;

@@ -70,3 +70,13 @@ jobs:
             exit 1
           fi
           grep -q "Audio capture stopped because of an error" err.log
+
+      # ALSA's "null" device captures silence, which runs the real capture
+      # loop end to end: readings arrive, sit at the 30 dB floor, add no
+      # dose, and Ctrl-C stops the program cleanly.
+      - name: Capture loop runs against ALSA's null device
+        run: |
+          HEARING_MONITOR_DEVICE=null timeout --preserve-status --signal=INT 4 \
+            ./tests/bin/hearing_monitor_pi > run.log
+          grep -a -q "30.0 *dB" run.log
+          grep -a -q "Final noise dose: 0.00%" run.log
