@@ -1,0 +1,177 @@
+/*
+ * test_pipeline.c - Tests for the producer/consumer threads together
+ *
+ * Runs the real processing thread (and, in simulation mode, the real
+ * audio thread) against a SharedData, the way main() does.  CI also runs
+ * this under ThreadSanitizer (make test SANITIZE=thread) to catch data
+ * races between the threads.
+ */
+
+#include <string.h>
+
+#include "../audio.h"
+#include "../dose.h"
+#include "../processing.h"
+#include "../shared.h"
+#include "check.h"
+
+static void shared_setup(SharedData *shared)
+{
+    memset(shared, 0, sizeof(*shared));
+    shared->running = 1;
+    pthread_mutex_init(&shared->lock, NULL);
+    pthread_cond_init(&shared->changed, NULL);
+}
+
+static void shared_teardown(SharedData *shared)
+{
+    pthread_cond_destroy(&shared->changed);
+    pthread_mutex_destroy(&shared->lock);
+}
+
+static void stop(SharedData *shared)
+{
+    pthread_mutex_lock(&shared->lock);
+    shared->running = 0;
+    pthread_cond_broadcast(&shared->changed);
+    pthread_mutex_unlock(&shared->lock);
+}
+
+/* Act as the producer: write one reading and wait until it is consumed */
+static int produce(SharedData *shared, double db, double when)
+{
+    pthread_mutex_lock(&shared->lock);
+    shared->db          = (float)db;
+    shared->sample_time = when;
+    shared->readings++;
+    shared->updated     = 1;
+    pthread_cond_broadcast(&shared->changed);
+    pthread_mutex_unlock(&shared->lock);
+
+    for (int i = 0; i < 2000; i++) {          /* up to about 2 seconds */
+        pthread_mutex_lock(&shared->lock);
+        int pending = shared->updated;
+        pthread_mutex_unlock(&shared->lock);
+        if (!pending)
+            return 1;
+        sleep_us(1000);
+    }
+    return 0;
+}
+
+/* Readings are turned into dose using the time between them */
+static void test_consumer_accumulates_dose(void)
+{
+    SharedData shared;
+    shared_setup(&shared);
+
+    pthread_t tid;
+    CHECK(pthread_create(&tid, NULL, processing_thread_func, &shared) == 0);
+
+    /* First reading counts for one nominal interval */
+    CHECK(produce(&shared, 100.0, 1000.0));
+    double expected = dose_add(0.0, 100.0, SAMPLE_INTERVAL_S);
+
+    /* A late reading counts for the measured 1.5 s gap */
+    CHECK(produce(&shared, 100.0, 1001.5));
+    expected = dose_add(expected, 100.0, 1.5);
+
+    /* A quiet reading adds nothing, and time left becomes infinite */
+    CHECK(produce(&shared, 60.0, 1002.5));
+
+    pthread_mutex_lock(&shared.lock);
+    double dose = shared.dose;
+    double time_left = shared.time_left;
+    pthread_mutex_unlock(&shared.lock);
+
+    CHECK_NEAR(dose, expected, 1e-9);
+    CHECK(isinf(time_left));
+
+    /* A loud reading after that predicts the time left at that level */
+    CHECK(produce(&shared, 94.0, 1003.5));
+    pthread_mutex_lock(&shared.lock);
+    double dose2 = shared.dose;
+    time_left = shared.time_left;
+    pthread_mutex_unlock(&shared.lock);
+    CHECK_NEAR(time_left, dose_seconds_left(dose2, 94.0), 1e-9);
+
+    stop(&shared);
+    CHECK(pthread_join(tid, NULL) == 0);
+    shared_teardown(&shared);
+}
+
+/* A consumer waiting for its first sample still stops when asked */
+static void test_consumer_stops_while_waiting(void)
+{
+    SharedData shared;
+    shared_setup(&shared);
+
+    pthread_t tid;
+    CHECK(pthread_create(&tid, NULL, processing_thread_func, &shared) == 0);
+    sleep_us(20000);
+
+    double before = monotonic_seconds();
+    stop(&shared);
+    CHECK(pthread_join(tid, NULL) == 0);
+    CHECK(monotonic_seconds() - before < 0.5);
+    CHECK(shared.dose == 0.0);
+
+    shared_teardown(&shared);
+}
+
+/*
+ * The simulated producer and the consumer together: readings arrive and
+ * the dose grows only for loud levels, and a shutdown request ends both
+ * threads at once even though the producer sleeps a second per sample.
+ */
+static void test_simulation_pipeline_stops_promptly(void)
+{
+    SharedData shared;
+    shared_setup(&shared);
+
+    pthread_t audio_tid, proc_tid;
+    CHECK(pthread_create(&audio_tid, NULL, audio_thread_func, &shared) == 0);
+    CHECK(pthread_create(&proc_tid, NULL, processing_thread_func, &shared) == 0);
+
+    /* The first simulated reading is written straight away */
+    unsigned long readings = 0;
+    for (int i = 0; i < 2000 && readings == 0; i++) {
+        sleep_us(1000);
+        pthread_mutex_lock(&shared.lock);
+        readings = shared.readings;
+        pthread_mutex_unlock(&shared.lock);
+    }
+    CHECK(readings >= 1);
+
+    double before = monotonic_seconds();
+    stop(&shared);
+    CHECK(pthread_join(audio_tid, NULL) == 0);
+    CHECK(pthread_join(proc_tid, NULL) == 0);
+    CHECK(monotonic_seconds() - before < 0.5);
+    CHECK(shared.failed == 0);
+
+    shared_teardown(&shared);
+}
+
+/* wait_while_running sleeps the full time when nobody stops it */
+static void test_wait_while_running_times_out(void)
+{
+    SharedData shared;
+    shared_setup(&shared);
+
+    double before = monotonic_seconds();
+    CHECK(wait_while_running(&shared, 50000) == 1);
+    double waited = monotonic_seconds() - before;
+    CHECK(waited >= 0.045 && waited < 0.5);
+
+    shared_teardown(&shared);
+}
+
+int main(void)
+{
+    test_consumer_accumulates_dose();
+    test_consumer_stops_while_waiting();
+    test_simulation_pipeline_stops_promptly();
+    test_wait_while_running_times_out();
+    return check_report("test_pipeline");
+}
