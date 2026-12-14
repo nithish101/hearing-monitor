@@ -1,8 +1,10 @@
 # Hearing Strain Monitor
 
-Tracks cumulative hearing strain in real time by measuring ambient sound levels and computing a normalized exposure score (0–100). Estimates time remaining until a safe exposure threshold is reached based on current conditions.
+[![CI](https://github.com/nithish101/hearing-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/nithish101/hearing-monitor/actions/workflows/ci.yml)
 
-Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing.
+Measures ambient sound in real time and tracks your **noise dose**: how much of a day's safe exposure you have used, using the NIOSH recommended exposure limit. It estimates how long you can stay at the current level before reaching 100%, and lights a green, yellow or red LED (plus a buzzer at the limit).
+
+Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard, coordinated with a mutex and a condition variable.
 
 ![Terminal dashboard in simulation mode: 87.4 dB marked LOUD, strain 0.3 / 100, 7h 47m left, status SAFE, low exposure](docs/screenshots/terminal.png)
 
@@ -84,7 +86,7 @@ The `pigpio` daemon does not need to be running — the program initializes it d
 
 ### macOS / Linux (simulation mode)
 
-No additional dependencies. Only requires `gcc`, `make`, and `pthreads` (included with any standard toolchain).
+No additional dependencies. Only requires `gcc` or `clang`, `make`, and `pthreads` (included with any standard toolchain).
 
 ## Building
 
@@ -100,6 +102,16 @@ make
 make pi
 ```
 
+## Testing
+
+```bash
+make test                   # unit and thread tests with AddressSanitizer + UBSan
+make test SANITIZE=thread   # the same tests under ThreadSanitizer
+make pi-check               # build the Pi version without a Pi (needs libasound2-dev)
+```
+
+The tests check the dose model against the published NIOSH table, the dashboard text for each alert level, the simulated levels, and the producer and consumer threads running together, including that Ctrl-C stops them at once. CI runs all of this with gcc and clang on every push and pull request, and also checks that the Pi build exits with an error when no microphone is present.
+
 ## Running
 
 **Simulation:**
@@ -114,28 +126,43 @@ make pi
 sudo ./hearing_monitor
 ```
 
-Press `Ctrl-C` to stop. The program will turn off all LEDs, close the audio device, join threads, and print final statistics.
+Press `Ctrl-C` (or send `SIGTERM`) to stop. The program will turn off all LEDs, close the audio device, join threads, and print the final dose. If the microphone cannot be opened or stops working, the program says so and exits with status 1 rather than showing a silent 0 dB.
 
 ## How It Works
 
 Three threads run concurrently:
 
-1. **Audio thread** — samples the microphone (or generates simulated values) at 1 Hz and writes the current dB level to a shared buffer.
-2. **Processing thread** — reads new dB samples from the buffer, accumulates strain using `strain += db × dt`, normalizes to a 0–100 score, and estimates time remaining until the exposure threshold.
-3. **Main thread** — refreshes a terminal dashboard every second and drives the GPIO indicators (green/yellow/red LED, buzzer on threshold).
+1. **Audio thread** (producer) — samples the microphone (or generates simulated values) at 1 Hz, writes the dB level and the time of the reading to a shared buffer, and signals a condition variable.
+2. **Processing thread** (consumer) — sleeps on the condition variable until a new sample arrives, adds the dose for the time since the previous reading, and estimates the time left until 100%.
+3. **Main thread** — refreshes a terminal dashboard every second and drives the GPIO indicators (green/yellow/red LED, buzzer at the limit).
 
-All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice.
+All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and a shutdown broadcasts on the same condition variable, so every thread stops within milliseconds of Ctrl-C. The signal handler itself only sets a `sig_atomic_t` flag, because locking a mutex inside a signal handler can deadlock.
 
-The exposure threshold is set so that 85 dB sustained for approximately 8 hours reaches 100%.
+### The noise-dose model
+
+Decibels are logarithmic: every 3 dB doubles the sound energy. The NIOSH recommended exposure limit allows 85 dB for 8 hours and halves the allowed time for every 3 dB above that:
+
+| Level | Allowed per day |
+|-------|-----------------|
+| 82 dB | 16 hours |
+| 85 dB | 8 hours |
+| 88 dB | 4 hours |
+| 91 dB | 2 hours |
+| 94 dB | 1 hour |
+| 100 dB | 15 minutes |
+
+Each second at level L uses up 1 / T(L) of the day's allowance, where T(L) = 8 h / 2^((L − 85) / 3). The dose is the running total as a percentage, so 100% means the daily limit is reached, and it keeps counting past 100%. Levels below 80 dB are not counted, as in NIOSH dosimeters. "Time left" is how long the current level could continue before the dose reaches 100%.
+
+This is a hobby project, not a calibrated dosimeter. The MEMS microphone reading is not A-weighted, and the conversion to dB SPL assumes 0 dBFS ≈ 94 dB SPL, which varies between microphones. Treat the numbers as a guide, not as medical or workplace safety advice.
 
 ### GPIO Indicator Behavior
 
-| Score | Green | Yellow | Red | Buzzer |
-|-------|-------|--------|-----|--------|
-| 0–59 | ON | off | off | off |
-| 60–79 | off | ON | off | off |
-| 80–99 | off | off | ON | off |
-| 100 | off | off | ON | ON |
+| Noise dose | Green | Yellow | Red | Buzzer |
+|------------|-------|--------|-----|--------|
+| 0–59% | ON | off | off | off |
+| 60–79% | off | ON | off | off |
+| 80–99% | off | off | ON | off |
+| 100% or more | off | off | ON | ON |
 
 ## Project Structure
 
@@ -143,15 +170,23 @@ The exposure threshold is set so that 85 dB sustained for approximately 8 hours 
 ├── main.c            Entry point, display loop, GPIO integration, signal handling
 ├── audio.c           Producer thread (ALSA capture on Pi, simulation otherwise)
 ├── audio.h
-├── processing.c      Consumer thread (strain computation)
+├── processing.c      Consumer thread (noise dose and time left)
 ├── processing.h
+├── dose.c            NIOSH noise-dose model (pure functions)
+├── dose.h
+├── display.c         Terminal dashboard and exit summary
+├── display.h
+├── sim.c             Simulated sound levels with a seeded random generator
+├── sim.h
 ├── gpio.c            LED and buzzer control (pigpio on Pi, no-ops otherwise)
 ├── gpio.h
-├── shared.h          Shared data structures, constants, pin assignments
+├── shared.h          Shared data, condition variable, constants, pin assignments
+├── tests/            Test programs, a tiny check helper and a pigpio stand-in for CI
+├── .github/workflows/ci.yml
 ├── Makefile
 └── README.md
 ```
 
 ## License
 
-MIT
+[MIT](LICENSE)
