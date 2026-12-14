@@ -38,6 +38,12 @@ typedef struct {
 void format_duration(double seconds, char *buf, size_t bufsize);
 
 /*
+ * format_countdown - like format_duration, but rounds up, so a countdown
+ *                    shows "1s" until it has really run out, never "0s"
+ */
+void format_countdown(double seconds, char *buf, size_t bufsize);
+
+/*
  * format_dose - write a dose percentage such as "0.42%" or "57.3%"
  *
  * Below 10% two decimals are shown, so a dose that is growing slowly

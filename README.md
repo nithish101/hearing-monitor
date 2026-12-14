@@ -167,12 +167,15 @@ This is a hobby project, not a calibrated dosimeter. The MEMS microphone reading
 
 ### GPIO Indicator Behavior
 
-| Noise dose | Green | Yellow | Red | Buzzer |
-|------------|-------|--------|-----|--------|
-| 0–59% | ON | off | off | off |
-| 60–79% | off | ON | off | off |
-| 80–99% | off | off | ON | off |
-| 100% or more | off | off | ON | ON |
+The LEDs follow the same rules as the dashboard's status line, so a Pi without a screen warns just as early.
+
+| State | Green | Yellow | Red | Buzzer |
+|-------|-------|--------|-----|--------|
+| Waiting for the first reading | off | off | off | off |
+| Dose 0–59% | ON | off | off | off |
+| Dose 60–79% | off | ON | off | off |
+| Dose 80–99%, or the limit is less than an hour away at the current level | off | off | ON | off |
+| Dose 100% or more | off | off | ON | ON |
 
 ## Project Structure
 

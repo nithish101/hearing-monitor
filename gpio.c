@@ -60,26 +60,15 @@ void gpio_shutdown(void)
     }
 }
 
-void gpio_update(float dose_percent)
+void gpio_update(int has_reading, double dose_percent, double time_left)
 {
     if (!gpio_ready) return;
 
-    all_off();
-
-    if (dose_percent >= 100.0f) {
-        /* Threshold reached: red LED + buzzer */
-        gpioWrite(GPIO_LED_RED, 1);
-        gpioWrite(GPIO_BUZZER,  1);
-    } else if (dose_percent >= ALERT_DANGER) {
-        /* Danger zone: red LED only */
-        gpioWrite(GPIO_LED_RED, 1);
-    } else if (dose_percent >= ALERT_WARNING) {
-        /* Warning: yellow LED */
-        gpioWrite(GPIO_LED_YELLOW, 1);
-    } else {
-        /* Safe: green LED */
-        gpioWrite(GPIO_LED_GREEN, 1);
-    }
+    GpioPattern p = gpio_pattern(has_reading, dose_percent, time_left);
+    gpioWrite(GPIO_LED_GREEN,  (unsigned)p.green);
+    gpioWrite(GPIO_LED_YELLOW, (unsigned)p.yellow);
+    gpioWrite(GPIO_LED_RED,    (unsigned)p.red);
+    gpioWrite(GPIO_BUZZER,     (unsigned)p.buzzer);
 }
 
 #else /* !RASPBERRY_PI — stubs */
@@ -88,6 +77,31 @@ void gpio_update(float dose_percent)
 
 int  gpio_init(void)           { return 0; }
 void gpio_shutdown(void)       { }
-void gpio_update(float dose_percent)  { (void)dose_percent; }
+void gpio_update(int has_reading, double dose_percent, double time_left)
+{
+    (void)has_reading; (void)dose_percent; (void)time_left;
+}
 
 #endif /* RASPBERRY_PI */
+
+/* ── Indicator rules (every platform) ───────────────────────────────── */
+
+GpioPattern gpio_pattern(int has_reading, double dose_percent, double time_left)
+{
+    GpioPattern p = { 0, 0, 0, 0 };
+
+    if (!has_reading)
+        return p;
+
+    if (dose_limit_reached(dose_percent)) {
+        p.red = 1;
+        p.buzzer = 1;
+    } else if (dose_percent >= ALERT_DANGER || time_left < ALERT_TIME_LEFT_SECONDS) {
+        p.red = 1;
+    } else if (dose_percent >= ALERT_WARNING) {
+        p.yellow = 1;
+    } else {
+        p.green = 1;
+    }
+    return p;
+}

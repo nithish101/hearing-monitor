@@ -162,6 +162,13 @@ static void test_loud_level_with_low_dose(void)
     CHECK(strstr(text, "VERY LOUD") != NULL);
     CHECK(strstr(text, "LOUD — LIMIT IN 4m") != NULL);
     CHECK(strstr(text, "OK — LOW EXPOSURE") == NULL);
+
+    /* Under an hour left outranks a moderate dose, as on the LEDs */
+    view.dose = 65.0;
+    view.time_left = dose_seconds_left(65.0, 105.0);
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "LOUD — LIMIT IN") != NULL);
+    CHECK(strstr(text, "WARNING") == NULL);
 }
 
 /* Levels that count toward the dose read as loud, even below 85 dB */
@@ -295,6 +302,52 @@ static void test_stale_reading(void)
     CHECK(strstr(text, "no new reading for 12s") != NULL);
 }
 
+/* A countdown never shows 0s while time is left */
+static void test_format_countdown(void)
+{
+    char buf[64];
+    format_countdown(0.0, buf, sizeof(buf));     CHECK(strcmp(buf, "0s") == 0);
+    format_countdown(0.3, buf, sizeof(buf));     CHECK(strcmp(buf, "1s") == 0);
+    format_countdown(1.0, buf, sizeof(buf));     CHECK(strcmp(buf, "1s") == 0);
+    format_countdown(59.2, buf, sizeof(buf));    CHECK(strcmp(buf, "1m 0s") == 0);
+    format_countdown(INFINITY, buf, sizeof(buf)); CHECK(strcmp(buf, "∞") == 0);
+}
+
+/*
+ * The textbook allowances, added up one second at a time as the program
+ * does, end a hair under 100%.  The dashboard must still agree with
+ * itself: limit reached everywhere, never "100.0%" beside DANGER.
+ */
+static void test_textbook_day_reaches_the_limit(void)
+{
+    struct { double db; int seconds; } days[] = {
+        { 94.0, 3600 }, { 91.0, 2 * 3600 }, { 88.0, 4 * 3600 }, { 85.0, 8 * 3600 },
+    };
+    char text[8192];
+    for (size_t i = 0; i < sizeof(days) / sizeof(days[0]); i++) {
+        double dose = 0.0;
+        for (int t = 0; t < days[i].seconds; t++)
+            dose = dose_add(dose, days[i].db, 1.0);
+
+        DashboardView view = sample_view();
+        view.db = (float)days[i].db;
+        view.dose = dose;
+        view.time_left = dose_seconds_left(dose, days[i].db);
+        render(&view, text, sizeof(text));
+
+        CHECK(dose_limit_reached(dose));
+        CHECK(strstr(text, "LIMIT REACHED — TAKE A BREAK") != NULL);
+        CHECK(strstr(text, "limit reached") != NULL);
+        CHECK(strstr(text, "100.0%") != NULL);
+        CHECK(strstr(text, "DANGER") == NULL);
+    }
+
+    /* Just under the tolerance is not the limit, and never reads as 100% */
+    char buf[32];
+    format_dose(100.0 - 1e-7, buf, sizeof(buf));
+    CHECK(strcmp(buf, "99.9%") == 0);
+}
+
 int main(void)
 {
     test_format_duration();
@@ -309,5 +362,7 @@ int main(void)
     test_counted_level_reads_loud();
     test_layout_fits_the_box();
     test_notice_stays_visible();
+    test_format_countdown();
+    test_textbook_day_reaches_the_limit();
     return check_report("test_display");
 }

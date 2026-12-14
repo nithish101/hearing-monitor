@@ -30,9 +30,14 @@ double dose_add(double dose, double db, double seconds)
     return dose + seconds / allowed * 100.0;
 }
 
+int dose_limit_reached(double dose)
+{
+    return dose >= 100.0 - DOSE_LIMIT_TOLERANCE;
+}
+
 double dose_seconds_left(double dose, double db)
 {
-    if (dose >= 100.0)
+    if (dose_limit_reached(dose))
         return 0.0;
 
     double allowed = dose_allowed_seconds(db);

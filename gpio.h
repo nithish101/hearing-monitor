@@ -31,16 +31,41 @@ int gpio_init(void);
 void gpio_shutdown(void);
 
 /*
- * gpio_update - set LED and buzzer state based on the current noise dose
- *
- * Dose ranges (percent of the daily limit):
- *   [ 0, 60)  → green LED on, others off
- *   [60, 80)  → yellow LED on, others off
- *   [80,100)  → red LED on, others off
- *   [100]     → red LED on + buzzer on
- *
- * @param dose_percent  Current noise dose in percent, capped at 100
+ * GpioPattern - which indicators are lit
  */
-void gpio_update(float dose_percent);
+typedef struct {
+    int green;
+    int yellow;
+    int red;
+    int buzzer;
+} GpioPattern;
+
+/*
+ * gpio_pattern - choose the indicators for the dashboard's current state
+ *
+ * The LEDs follow the same rules as the dashboard's status line, so a Pi
+ * running without a screen warns as early as the screen does:
+ *
+ *   no reading yet                         → everything off
+ *   dose < 60% and > 1 h left at the level → green
+ *   dose 60–79%                            → yellow
+ *   dose 80–99%, or < 1 h left at the level → red
+ *   dose ≥ 100% (dose_limit_reached)       → red + buzzer
+ *
+ * Built on every platform, so it can be tested without a Pi.
+ *
+ * @param has_reading   0 until the first reading has been processed
+ * @param dose_percent  Noise dose in percent of the daily limit
+ * @param time_left     Seconds to the limit at the current level
+ */
+GpioPattern gpio_pattern(int has_reading, double dose_percent, double time_left);
+
+/*
+ * gpio_update - light the LEDs and buzzer for the current state
+ *
+ * Takes the same arguments as gpio_pattern().  A no-op off the Pi, or
+ * when gpio_init() failed.
+ */
+void gpio_update(int has_reading, double dose_percent, double time_left);
 
 #endif /* GPIO_H */

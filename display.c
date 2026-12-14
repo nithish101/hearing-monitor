@@ -52,10 +52,18 @@ void format_duration(double seconds, char *buf, size_t bufsize)
         snprintf(buf, bufsize, "%lds", sec);
 }
 
+void format_countdown(double seconds, char *buf, size_t bufsize)
+{
+    if (seconds > 0.0 && !isinf(seconds))
+        seconds = ceil(seconds - 1e-9);
+    format_duration(seconds, buf, bufsize);
+}
+
 /*
  * The dose is rounded down, never up, so the dashboard does not show
- * "100.0%" while the limit has not actually been reached.  The tiny
- * epsilon keeps values like 12.34, stored as 12.3399999…, at 12.34.
+ * "100.0%" while the limit has not been reached (dose_limit_reached).
+ * The tiny epsilon keeps values like 12.34, stored as 12.3399999…, at
+ * 12.34.
  */
 void format_dose(double dose, char *buf, size_t bufsize)
 {
@@ -63,10 +71,16 @@ void format_dose(double dose, char *buf, size_t bufsize)
         snprintf(buf, bufsize, "--");
         return;
     }
-    if (dose < 10.0)
+    if (dose < 10.0) {
         snprintf(buf, bufsize, "%.2f%%", floor(dose * 100.0 + 1e-6) / 100.0);
-    else
-        snprintf(buf, bufsize, "%.1f%%", floor(dose * 10.0 + 1e-6) / 10.0);
+        return;
+    }
+    double shown = floor(dose * 10.0 + 1e-6) / 10.0;
+    if (shown >= 100.0 && !dose_limit_reached(dose))
+        shown = 99.9;
+    if (dose_limit_reached(dose) && shown < 100.0)
+        shown = 100.0;
+    snprintf(buf, bufsize, "%.1f%%", shown);
 }
 
 /* ── Colors and Bar ─────────────────────────────────────────────────── */
@@ -115,7 +129,7 @@ void display_dashboard(FILE *out, const DashboardView *view)
     char time_buf[64];
     char elapsed_buf[64];
     format_dose(view->dose, dose_buf, sizeof(dose_buf));
-    format_duration(view->time_left, time_buf, sizeof(time_buf));
+    format_countdown(view->time_left, time_buf, sizeof(time_buf));
     format_duration(view->elapsed, elapsed_buf, sizeof(elapsed_buf));
 
     fputs("\033[H\033[2J", out);
@@ -179,19 +193,20 @@ void display_dashboard(FILE *out, const DashboardView *view)
 
     /*
      * Status: the dose so far sets the alert, but a level that would use
-     * up the rest of the day within the hour is flagged straight away.
+     * up the rest of the day within the hour is flagged straight away, in
+     * red like the Time Left row.  gpio_pattern() follows the same order.
      */
     fputs("  ║  " DIM "Status:" RESET "  ", out);
     if (!view->has_reading)
         fputs(DIM "  ⏳  WAITING FOR THE FIRST READING  " RESET, out);
-    else if (view->dose >= 100.0)
+    else if (dose_limit_reached(view->dose))
         fputs(BOLD BG_RED WHITE "  🛑  LIMIT REACHED — TAKE A BREAK  " RESET, out);
     else if (view->dose >= ALERT_DANGER)
         fputs(BOLD RED "  ⛔  DANGER — HIGH EXPOSURE  " RESET, out);
+    else if (view->time_left < ALERT_TIME_LEFT_SECONDS)
+        fprintf(out, BOLD RED "  ⛔  LOUD — LIMIT IN %s  " RESET, time_buf);
     else if (view->dose >= ALERT_WARNING)
         fputs(BOLD YELLOW "  ⚠   WARNING — MODERATE EXPOSURE  " RESET, out);
-    else if (view->time_left < ALERT_TIME_LEFT_SECONDS)
-        fprintf(out, BOLD YELLOW "  ⚠   LOUD — LIMIT IN %s  " RESET, time_buf);
     else
         fputs(BOLD GREEN "  ✅  OK — LOW EXPOSURE SO FAR  " RESET, out);
     fputs("\n", out);

@@ -63,9 +63,20 @@ double dose_allowed_seconds(double db);
 double dose_add(double dose, double db, double seconds);
 
 /*
+ * dose_limit_reached - whether the dose has reached the daily limit
+ *
+ * Adding a day's allowance one second at a time lands a hair under 100
+ * (an hour at 94 dB sums to 99.999999999993), so a dose within
+ * DOSE_LIMIT_TOLERANCE of 100% counts as reached.  Every check of the
+ * limit (status, time left, LEDs) uses this, so they always agree.
+ */
+#define DOSE_LIMIT_TOLERANCE  1e-9
+int dose_limit_reached(double dose);
+
+/*
  * dose_seconds_left - time until the dose reaches 100% if `db` persists
  *
- * @return  0 once the dose is at or above 100%, INFINITY when `db` is
+ * @return  0 once dose_limit_reached(), INFINITY when `db` is
  *          below DOSE_THRESHOLD_DB (the dose would never grow)
  */
 double dose_seconds_left(double dose, double db);

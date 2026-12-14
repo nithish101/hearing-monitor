@@ -211,7 +211,7 @@ int main(void)
         display_dashboard(stdout, &view);
 
         /* ── Drive GPIO indicators ───────────────────────────────── */
-        gpio_update(view.dose > 100.0 ? 100.0f : (float)view.dose);
+        gpio_update(view.has_reading, view.dose, view.time_left);
 
         wait_for_next_frame();
     }
