@@ -157,17 +157,21 @@ int main(void)
         }
 
         pthread_mutex_lock(&shared.lock);
-        if (!shared.running) {
-            pthread_mutex_unlock(&shared.lock);
-            break;
-        }
-        view.has_reading = shared.readings > 0;
-        view.db          = shared.db;
-        view.dose        = shared.dose;
-        view.time_left   = shared.time_left;
+        int running = shared.running;
         pthread_mutex_unlock(&shared.lock);
+        if (!running)
+            break;
 
-        view.elapsed = monotonic_seconds() - started;
+        SharedSnapshot snap;
+        shared_snapshot(&shared, &snap);
+        double now = monotonic_seconds();
+
+        view.has_reading = snap.processed > 0;
+        view.db          = snap.db;
+        view.dose        = snap.dose;
+        view.time_left   = snap.time_left;
+        view.reading_age = snap.processed > 0 ? now - snap.sample_time : 0.0;
+        view.elapsed     = now - started;
         display_dashboard(stdout, &view);
 
         /* ── Drive GPIO indicators ───────────────────────────────── */

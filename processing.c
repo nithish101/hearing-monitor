@@ -19,7 +19,8 @@
  *
  * Concurrency notes:
  *   - All reads of shared->db / sample_time and writes to shared->dose /
- *     time_left are performed under the mutex.
+ *     time_left / processed* are performed under the mutex, so a
+ *     shared_snapshot() always sees a dose with the level it came from.
  *   - The consumer sleeps on the shared->changed condition variable until
  *     the producer broadcasts a new sample or shutdown clears running, so
  *     it neither polls nor busy-waits.  pthread_cond_wait re-checks the
@@ -54,6 +55,11 @@ void *processing_thread_func(void *arg)
 
         shared->dose      = dose_add(shared->dose, db, seconds);
         shared->time_left = dose_seconds_left(shared->dose, db);
+
+        /* Publish which reading these results belong to */
+        shared->processed_db   = (float)db;
+        shared->processed_time = shared->sample_time;
+        shared->processed++;
 
         shared->updated = 0;            /* mark sample as consumed */
     }

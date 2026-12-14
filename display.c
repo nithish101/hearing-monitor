@@ -125,6 +125,11 @@ void display_dashboard(FILE *out, const DashboardView *view)
         else if (view->db >= DOSE_CRITERION_DB)  fputs("   " YELLOW "🟡 LOUD" RESET, out);
         else if (view->db >= 70.0f)              fputs("   " GREEN "🟢 MODERATE" RESET, out);
         else                                     fputs("   " DIM "🔵 QUIET" RESET, out);
+        if (view->reading_age > DISPLAY_STALE_SECONDS) {
+            char age_buf[64];
+            format_duration(view->reading_age, age_buf, sizeof(age_buf));
+            fprintf(out, "   " YELLOW "(no new reading for %s)" RESET, age_buf);
+        }
         fputs("\n", out);
     }
 

@@ -166,6 +166,41 @@ static void test_publish_after_stop(void)
     shared_destroy(&shared);
 }
 
+/* The snapshot only reports a reading once the consumer has used it */
+static void test_snapshot_waits_for_consumer(void)
+{
+    SharedData shared;
+    CHECK(shared_init(&shared) == 0);
+
+    SharedSnapshot snap;
+    shared_snapshot(&shared, &snap);
+    CHECK(snap.processed == 0);
+    CHECK(isinf(snap.time_left));
+
+    /* Written by the producer but not yet consumed: still nothing to show */
+    CHECK(shared_publish(&shared, 100.0f, 10.0) == 1);
+    shared_snapshot(&shared, &snap);
+    CHECK(snap.processed == 0);
+
+    pthread_t tid;
+    CHECK(pthread_create(&tid, NULL, processing_thread_func, &shared) == 0);
+    for (int i = 0; i < 2000; i++) {          /* up to about 2 seconds */
+        shared_snapshot(&shared, &snap);
+        if (snap.processed > 0)
+            break;
+        sleep_us(1000);
+    }
+    CHECK(snap.processed == 1);
+    CHECK_NEAR(snap.db, 100.0, 1e-6);
+    CHECK_NEAR(snap.sample_time, 10.0, 1e-9);
+    CHECK(snap.dose > 0.0);
+    CHECK_NEAR(snap.time_left, dose_seconds_left(snap.dose, 100.0), 1e-9);
+
+    shared_stop(&shared, 0);
+    CHECK(pthread_join(tid, NULL) == 0);
+    shared_destroy(&shared);
+}
+
 /* wait_while_running sleeps the full time when nobody stops it */
 static void test_wait_while_running_times_out(void)
 {
@@ -188,5 +223,6 @@ int main(void)
     test_wait_while_running_times_out();
     test_init_state();
     test_publish_after_stop();
+    test_snapshot_waits_for_consumer();
     return check_report("test_pipeline");
 }

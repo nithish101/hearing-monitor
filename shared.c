@@ -112,6 +112,17 @@ void shared_stop(SharedData *shared, int failed)
     pthread_mutex_unlock(&shared->lock);
 }
 
+void shared_snapshot(SharedData *shared, SharedSnapshot *snapshot)
+{
+    pthread_mutex_lock(&shared->lock);
+    snapshot->processed   = shared->processed;
+    snapshot->db          = shared->processed_db;
+    snapshot->sample_time = shared->processed_time;
+    snapshot->dose        = shared->dose;
+    snapshot->time_left   = shared->time_left;
+    pthread_mutex_unlock(&shared->lock);
+}
+
 /* ── Waiting ────────────────────────────────────────────────────────── */
 
 int wait_while_running(SharedData *shared, long us)

@@ -147,6 +147,21 @@ static void test_microphone_mode(void)
     CHECK(strstr(text, "Simulation") == NULL);
 }
 
+/* A reading that stopped updating says how old it is */
+static void test_stale_reading(void)
+{
+    char text[4096];
+    DashboardView view = sample_view();
+
+    view.reading_age = 1.0;
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "no new reading") == NULL);
+
+    view.reading_age = 12.0;
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "no new reading for 12s") != NULL);
+}
+
 int main(void)
 {
     test_format_duration();
@@ -156,5 +171,6 @@ int main(void)
     test_dashboard_quiet_level();
     test_dashboard_alert_levels();
     test_microphone_mode();
+    test_stale_reading();
     return check_report("test_display");
 }

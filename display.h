@@ -19,7 +19,14 @@ typedef struct {
     double dose;          /* percent of the daily limit, not capped      */
     double time_left;     /* seconds to 100% at this level, or INFINITY  */
     double elapsed;       /* seconds since monitoring started            */
+    double reading_age;   /* seconds since the reading shown was taken   */
 } DashboardView;
+
+/*
+ * A reading older than this is flagged as stale on the dashboard, so a
+ * stalled microphone is visible instead of an old level looking current.
+ */
+#define DISPLAY_STALE_SECONDS  3.0
 
 /*
  * format_duration - write a duration such as "1h 5m 3s", "4m 0s" or "9s"

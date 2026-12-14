@@ -59,37 +59,64 @@
 /*
  * SharedData is the central communication structure between threads.
  *
- * Fields:
- *   db          – latest decibel reading produced by the audio thread
- *   readings    – number of readings written so far (0 = none yet)
- *   sample_time – when that reading was taken (monotonic_seconds())
- *   dose        – noise dose so far, as a percentage of the daily limit;
- *                 updated by the processing thread and not capped at 100
- *   time_left   – seconds until the dose reaches 100% if the current level
- *                 persists; INFINITY when the level adds no dose
- *   updated   – flag: 1 when audio thread has written a new sample that
- *               the processing thread has not yet consumed
- *   running   – flag: 0 signals all threads to exit their loops
- *   failed    – flag: 1 when a worker stopped because of an error (for
- *               example the microphone could not be opened), so main
- *               exits with a failure status
- *   lock      – mutex protecting every field above
- *   changed   – condition variable, broadcast whenever a new sample is
- *               written or running is cleared, so threads wait for work
- *               instead of polling
+ * Fields written by the audio thread (producer):
+ *   db             – latest decibel reading
+ *   readings       – number of readings written so far
+ *   sample_time    – when the latest reading was taken (monotonic_seconds())
+ *   updated        – flag: 1 when a reading has been written that the
+ *                    processing thread has not yet consumed
+ *
+ * Fields written by the processing thread (consumer):
+ *   processed      – number of readings turned into dose so far; the
+ *                    dashboard shows nothing until this is non-zero, so
+ *                    it never pairs a new reading with an old dose
+ *   processed_db   – the level the dose and time_left were computed from
+ *   processed_time – when that reading was taken
+ *   dose           – noise dose so far, as a percentage of the daily
+ *                    limit; not capped at 100
+ *   time_left      – seconds until the dose reaches 100% if the current
+ *                    level persists; INFINITY when the level adds no dose
+ *
+ * Control:
+ *   running        – flag: 0 signals all threads to exit their loops
+ *   failed         – flag: 1 when a worker stopped because of an error
+ *                    (for example the microphone could not be opened), so
+ *                    main exits with a failure status
+ *   lock           – mutex protecting every field above
+ *   changed        – condition variable, broadcast whenever a reading is
+ *                    written or running is cleared, so threads wait for
+ *                    work instead of polling
  */
 typedef struct {
     float            db;
     unsigned long    readings;
     double           sample_time;
+    int              updated;
+
+    unsigned long    processed;
+    float            processed_db;
+    double           processed_time;
     double           dose;
     double           time_left;
-    int              updated;
+
     int              running;
     int              failed;
     pthread_mutex_t  lock;
     pthread_cond_t   changed;
 } SharedData;
+
+/*
+ * SharedSnapshot - a consistent copy of what the consumer has computed,
+ * taken under the lock in one go so the display never mixes values from
+ * different readings.
+ */
+typedef struct {
+    unsigned long  processed;
+    float          db;
+    double         sample_time;
+    double         dose;
+    double         time_left;
+} SharedSnapshot;
 
 /* ── Lifecycle ──────────────────────────────────────────────────────── */
 
@@ -135,6 +162,11 @@ int shared_publish(SharedData *shared, float db, double when);
  *                a failure status; 0 for a normal shutdown
  */
 void shared_stop(SharedData *shared, int failed);
+
+/*
+ * shared_snapshot - copy the consumer's latest results under the lock
+ */
+void shared_snapshot(SharedData *shared, SharedSnapshot *snapshot);
 
 /* ── Time ───────────────────────────────────────────────────────────── */
 
