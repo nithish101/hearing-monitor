@@ -62,7 +62,7 @@ static SharedData shared;
 static volatile sig_atomic_t stop_requested = 0;
 
 /*
- * handle_stop_signal - record a Ctrl-C (SIGINT) or SIGTERM
+ * handle_stop_signal - record SIGINT, SIGTERM or SIGHUP
  */
 static void handle_stop_signal(int sig)
 {
@@ -71,19 +71,47 @@ static void handle_stop_signal(int sig)
 }
 
 /*
- * install_signal_handlers - route SIGINT and SIGTERM to handle_stop_signal
+ * install_signal_handlers - route the stop signals to handle_stop_signal
  *
- * SIGTERM is what `kill` and systemd send, so a service stop shuts down
- * as cleanly as Ctrl-C does (LEDs off, audio device closed).
+ * SIGTERM is what `kill` and systemd send, and SIGHUP arrives when the
+ * terminal or SSH session closes, so either shuts down as cleanly as
+ * Ctrl-C does (LEDs off, audio device closed).
+ *
+ * SA_RESETHAND puts the default action back after the first signal, so
+ * if shutdown ever hangs, a second Ctrl-C still ends the program.
  */
 static void install_signal_handlers(void)
 {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = handle_stop_signal;
+    sa.sa_flags   = SA_RESETHAND;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT,  &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP,  &sa, NULL);
+}
+
+/*
+ * wait_for_next_frame - sleep until the next refresh, or until a stop
+ *                       signal arrives
+ *
+ * The flag is checked between short naps rather than relying on the
+ * signal interrupting one long sleep: a signal that lands just before
+ * the sleep starts would otherwise be noticed only a second later.
+ */
+static void wait_for_next_frame(void)
+{
+    const long slice_us = 50000;                     /* 50 ms */
+    double until = monotonic_seconds() + DISPLAY_INTERVAL_US / 1e6;
+
+    while (!stop_requested) {
+        double remaining = until - monotonic_seconds();
+        if (remaining <= 0.0)
+            break;
+        long us = (long)(remaining * 1e6);
+        sleep_us(us < slice_us ? us : slice_us);
+    }
 }
 
 /* ── Main ───────────────────────────────────────────────────────────── */
@@ -113,15 +141,16 @@ int main(void)
     install_signal_handlers();
 
     /*
-     * Block SIGINT and SIGTERM while the workers are created, so they
-     * inherit a mask that keeps them from receiving either signal.  The
-     * main thread then always gets the signal, and its sleep in the
-     * display loop ends at once instead of after up to a second.
+     * Block the stop signals while the workers are created, so they
+     * inherit a mask that keeps them from receiving any of them.  The
+     * main thread then always gets the signal and notices it within one
+     * nap of the display loop.
      */
     sigset_t stop_signals, old_mask;
     sigemptyset(&stop_signals);
     sigaddset(&stop_signals, SIGINT);
     sigaddset(&stop_signals, SIGTERM);
+    sigaddset(&stop_signals, SIGHUP);
     pthread_sigmask(SIG_BLOCK, &stop_signals, &old_mask);
 
     /* ── Spawn worker threads ────────────────────────────────────── */
@@ -184,7 +213,7 @@ int main(void)
         /* ── Drive GPIO indicators ───────────────────────────────── */
         gpio_update(view.dose > 100.0 ? 100.0f : (float)view.dose);
 
-        sleep_us(DISPLAY_INTERVAL_US);
+        wait_for_next_frame();
     }
 
     double elapsed = monotonic_seconds() - started;

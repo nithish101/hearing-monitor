@@ -60,7 +60,7 @@ TESTS       = $(TEST_DIR)/test_sim $(TEST_DIR)/test_dose $(TEST_DIR)/test_displa
 
 $(TEST_DIR)/test_sim: tests/test_sim.c sim.c sim.h tests/check.h
 $(TEST_DIR)/test_dose: tests/test_dose.c dose.c dose.h tests/check.h
-$(TEST_DIR)/test_display: tests/test_display.c display.c dose.c display.h dose.h shared.h tests/check.h
+$(TEST_DIR)/test_display: tests/test_display.c display.c dose.c display.h dose.h tests/check.h
 $(TEST_DIR)/test_level: tests/test_level.c audio.c sim.c shared.c $(HEADERS) tests/check.h
 $(TEST_DIR)/test_pipeline: tests/test_pipeline.c processing.c audio.c sim.c dose.c shared.c \
                            $(HEADERS) tests/check.h
@@ -69,9 +69,19 @@ $(TEST_DIR)/%:
 	@mkdir -p $(TEST_DIR)
 	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
-# Rebuild every time so a change of SANITIZE always takes effect.
-test: clean-tests $(TESTS)
+# Rebuild every time so a change of SANITIZE always takes effect.  The
+# clean runs to completion before any test is built, also under make -j,
+# because the two steps are separate make runs.
+test:
+	@$(MAKE) --no-print-directory clean-tests
+	@$(MAKE) --no-print-directory build-tests
 	@for t in $(TESTS); do ./$$t || exit 1; done
+
+build-tests: $(TESTS)
+
+# Start the real program and stop it with SIGINT, SIGTERM and SIGHUP.
+smoke: $(TARGET)
+	tests/smoke.sh ./$(TARGET)
 
 clean-tests:
 	rm -rf $(TEST_DIR)
@@ -97,4 +107,4 @@ run: $(TARGET)
 clean: clean-tests
 	rm -f $(OBJS) $(TARGET)
 
-.PHONY: all clean clean-tests run pi pi-check test
+.PHONY: all build-tests clean clean-tests run pi pi-check smoke test
