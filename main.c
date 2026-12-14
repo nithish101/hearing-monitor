@@ -23,7 +23,7 @@
  *   2. Spawns the audio producer and processing consumer threads
  *   3. Runs a 1-second display loop that prints a real-time dashboard
  *      and drives GPIO indicators
- *   4. On SIGINT (Ctrl-C), signals threads to stop and joins them
+ *   4. On SIGINT (Ctrl-C) or SIGTERM, signals threads to stop and joins them
  */
 
 #include <stdio.h>
@@ -51,21 +51,53 @@
 #define BG_RED      "\033[41m"
 #define CLEAR_LINE  "\033[2K"
 
-/* ── Global shared state (so signal handler can reach it) ───────────── */
+/* ── Global shared state ────────────────────────────────────────────── */
 
 static SharedData shared;
 
-/* ── Signal Handler ─────────────────────────────────────────────────── */
+/* ── Signal Handling ────────────────────────────────────────────────── */
 
 /*
- * handle_sigint - graceful shutdown on Ctrl-C
+ * Set by the signal handler, read by the display loop.
  *
- * Sets shared.running to 0 under mutex protection so that both worker
- * threads see the flag and exit their loops on the next iteration.
+ * A signal handler may only call async-signal-safe functions, and
+ * pthread_mutex_lock is not one of them: if the signal arrived while the
+ * main thread held shared.lock, locking it again inside the handler
+ * would deadlock.  So the handler only sets this flag, and the display
+ * loop turns it into shared.running = 0 under the mutex.
  */
-static void handle_sigint(int sig)
+static volatile sig_atomic_t stop_requested = 0;
+
+/*
+ * handle_stop_signal - record a Ctrl-C (SIGINT) or SIGTERM
+ */
+static void handle_stop_signal(int sig)
 {
     (void)sig;
+    stop_requested = 1;
+}
+
+/*
+ * install_signal_handlers - route SIGINT and SIGTERM to handle_stop_signal
+ *
+ * SIGTERM is what `kill` and systemd send, so a service stop shuts down
+ * as cleanly as Ctrl-C does (LEDs off, audio device closed).
+ */
+static void install_signal_handlers(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_stop_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT,  &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+}
+
+/*
+ * stop_workers - tell every worker thread to leave its loop
+ */
+static void stop_workers(void)
+{
     pthread_mutex_lock(&shared.lock);
     shared.running = 0;
     pthread_mutex_unlock(&shared.lock);
@@ -199,11 +231,20 @@ int main(void)
         fprintf(stderr, "warning: GPIO init failed, continuing without hardware indicators\n");
     }
 
-    /* ── Install signal handler for graceful shutdown ─────────────── */
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = handle_sigint;
-    sigaction(SIGINT, &sa, NULL);
+    /* ── Install signal handlers for graceful shutdown ────────────── */
+    install_signal_handlers();
+
+    /*
+     * Block SIGINT and SIGTERM while the workers are created, so they
+     * inherit a mask that keeps them from receiving either signal.  The
+     * main thread then always gets the signal, and its sleep in the
+     * display loop ends at once instead of after up to a second.
+     */
+    sigset_t stop_signals, old_mask;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &stop_signals, &old_mask);
 
     /* ── Spawn worker threads ────────────────────────────────────── */
     if (pthread_create(&audio_tid, NULL, audio_thread_func, &shared) != 0) {
@@ -213,9 +254,13 @@ int main(void)
     }
     if (pthread_create(&proc_tid, NULL, processing_thread_func, &shared) != 0) {
         perror("pthread_create(processing)");
+        stop_workers();
+        pthread_join(audio_tid, NULL);
         gpio_shutdown();
         return 1;
     }
+
+    pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
 
     printf("\033[?25l");  /* hide cursor */
 
@@ -223,6 +268,11 @@ int main(void)
     int elapsed = 0;
     while (1) {
         float db, score, time_left;
+
+        if (stop_requested) {
+            stop_workers();
+            break;
+        }
 
         pthread_mutex_lock(&shared.lock);
         if (!shared.running) {
