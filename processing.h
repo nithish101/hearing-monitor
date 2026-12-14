@@ -25,7 +25,10 @@
  *      a. Read db and sample_time
  *      b. Add the dose for the time since the previous reading
  *      c. Estimate the time left until the dose reaches 100%
- *      d. Clear updated flag
+ *      d. Record which reading these results came from (processed,
+ *         processed_db, processed_time), so shared_snapshot() never
+ *         pairs a new level with an old dose
+ *      e. Clear updated flag
  *   5. Repeat from step 2
  */
 void *processing_thread_func(void *arg);

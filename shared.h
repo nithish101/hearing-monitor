@@ -12,18 +12,19 @@
 #include <pthread.h>
 #include <time.h>
 
-/* ── Threshold & Timing Constants ───────────────────────────────────── */
+/* ── Timing Constants ───────────────────────────────────────────────── */
 
 /*
- * SAMPLE_INTERVAL_US is the sleep duration (in microseconds) between
- * audio samples in the producer thread.  1 000 000 µs = 1 Hz sampling.
+ * SAMPLE_INTERVAL_US is the time (in microseconds) one reading covers:
+ * the length of audio captured for each reading on the Pi, and the wait
+ * between simulated readings.  1 000 000 µs = one reading per second.
  */
 #define SAMPLE_INTERVAL_US  1000000
 #define SAMPLE_INTERVAL_S   (SAMPLE_INTERVAL_US / 1000000.0)
 
 /*
- * DISPLAY_INTERVAL_US is the sleep duration (in microseconds) between
- * dashboard refreshes in the main display loop.
+ * DISPLAY_INTERVAL_US is the time (in microseconds) between dashboard
+ * refreshes in the main display loop.
  */
 #define DISPLAY_INTERVAL_US  1000000
 
@@ -52,7 +53,8 @@
  *
  * Fields written by the audio thread (producer):
  *   db             – latest decibel reading
- *   readings       – number of readings written so far
+ *   readings       – number of readings written so far (read only by
+ *                    the tests; the dashboard goes by processed)
  *   sample_time    – when the latest reading was taken (monotonic_seconds())
  *   updated        – flag: 1 when a reading has been written that the
  *                    processing thread has not yet consumed

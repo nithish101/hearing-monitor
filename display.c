@@ -26,6 +26,13 @@
 
 #define BAR_WIDTH   25
 
+/* Level bands for the dB row; LOUD starts where the dose starts counting */
+#define DB_VERY_LOUD   95.0f
+#define DB_MODERATE    70.0f
+
+/* Time Left turns yellow under this many seconds (red under an hour) */
+#define TIME_LEFT_YELLOW_SECONDS  (4.0 * 3600.0)
+
 /* ── Formatting ─────────────────────────────────────────────────────── */
 
 void format_duration(double seconds, char *buf, size_t bufsize)
@@ -95,7 +102,7 @@ static const char *dose_color(double dose)
 /* Levels that add to the dose are at least yellow */
 static const char *db_color(float db)
 {
-    if (db >= 95.0f) return RED;
+    if (db >= DB_VERY_LOUD) return RED;
     if (db >= DOSE_THRESHOLD_DB) return YELLOW;
     return GREEN;
 }
@@ -104,7 +111,7 @@ static const char *db_color(float db)
 static const char *time_left_color(double seconds)
 {
     if (seconds < ALERT_TIME_LEFT_SECONDS) return RED;
-    if (seconds < 4.0 * 3600.0)            return YELLOW;
+    if (seconds < TIME_LEFT_YELLOW_SECONDS) return YELLOW;
     return GREEN;
 }
 
@@ -142,19 +149,19 @@ void display_dashboard(FILE *out, const DashboardView *view)
 
     /* Input mode indicator */
     if (view->simulated)
-        fputs("  ║  " DIM "Mode:" RESET "        " DIM "Simulation" RESET "\n", out);
+        fputs(CYAN "  ║" RESET "  " DIM "Mode:" RESET "        " DIM "Simulation" RESET "\n", out);
     else
-        fputs("  ║  " DIM "Mode:" RESET "        " CYAN "I2S MEMS Microphone" RESET "\n", out);
+        fputs(CYAN "  ║" RESET "  " DIM "Mode:" RESET "        " CYAN "I2S MEMS Microphone" RESET "\n", out);
 
     /* dB level, or a placeholder until the first reading arrives */
     if (!view->has_reading) {
-        fputs("  ║  " DIM "dB Level:" RESET "    " DIM "waiting for the first reading…" RESET "\n", out);
+        fputs(CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    " DIM "waiting for the first reading…" RESET "\n", out);
     } else {
-        fprintf(out, "  ║  " DIM "dB Level:" RESET "    %s%5.1f dB" RESET,
+        fprintf(out, CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    %s%5.1f dB" RESET,
                 db_color(view->db), view->db);
-        if (view->db >= 95.0f)                   fputs("   " RED "🔴 VERY LOUD" RESET, out);
+        if (view->db >= DB_VERY_LOUD)            fputs("   " RED "🔴 VERY LOUD" RESET, out);
         else if (view->db >= DOSE_THRESHOLD_DB)  fputs("   " YELLOW "🟡 LOUD" RESET, out);
-        else if (view->db >= 70.0f)              fputs("   " GREEN "🟢 MODERATE" RESET, out);
+        else if (view->db >= DB_MODERATE)        fputs("   " GREEN "🟢 MODERATE" RESET, out);
         else                                     fputs("   " DIM "🔵 QUIET" RESET, out);
         fputs("\n", out);
 
@@ -162,17 +169,17 @@ void display_dashboard(FILE *out, const DashboardView *view)
         if (view->reading_age > DISPLAY_STALE_SECONDS) {
             char age_buf[64];
             format_duration(view->reading_age, age_buf, sizeof(age_buf));
-            fprintf(out, "  ║  " YELLOW "              no new reading for %s" RESET "\n", age_buf);
+            fprintf(out, CYAN "  ║" RESET "  " YELLOW "              no new reading for %s" RESET "\n", age_buf);
         }
     }
 
     /* Dose bar: share of the day's NIOSH allowance used so far */
-    fputs("  ║  " DIM "Daily dose:" RESET "  ", out);
+    fputs(CYAN "  ║" RESET "  " DIM "Daily dose:" RESET "  ", out);
     render_bar(out, view->dose);
     fprintf(out, "  %s%s" RESET "\n", dose_color(view->dose), dose_buf);
 
     /* Time until the dose reaches 100% at the current level */
-    fputs("  ║  " DIM "Time Left:" RESET "   ", out);
+    fputs(CYAN "  ║" RESET "  " DIM "Time Left:" RESET "   ", out);
     if (!view->has_reading) {
         fputs(DIM "--" RESET, out);
     } else if (isinf(view->time_left)) {
@@ -187,7 +194,7 @@ void display_dashboard(FILE *out, const DashboardView *view)
     fputs("\n", out);
 
     /* Elapsed time */
-    fprintf(out, "  ║  " DIM "Elapsed:" RESET "     %s\n", elapsed_buf);
+    fprintf(out, CYAN "  ║" RESET "  " DIM "Elapsed:" RESET "     %s\n", elapsed_buf);
 
     fputs(BOLD CYAN "  ╠══════════════════════════════════════════════════╣" RESET "\n", out);
 
@@ -196,7 +203,7 @@ void display_dashboard(FILE *out, const DashboardView *view)
      * up the rest of the day within the hour is flagged straight away, in
      * red like the Time Left row.  gpio_pattern() follows the same order.
      */
-    fputs("  ║  " DIM "Status:" RESET "  ", out);
+    fputs(CYAN "  ║" RESET "  " DIM "Status:" RESET "  ", out);
     if (!view->has_reading)
         fputs(DIM "  ⏳  WAITING FOR THE FIRST READING  " RESET, out);
     else if (dose_limit_reached(view->dose))
