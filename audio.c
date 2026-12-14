@@ -27,6 +27,11 @@
 #include <math.h>
 
 #ifdef RASPBERRY_PI
+/*
+ * snd_pcm_hw_params_alloca() expands to alloca(), which glibc's stdlib.h
+ * only declares outside strict -std=c11 mode, so include it directly.
+ */
+#include <alloca.h>
 #include <alsa/asoundlib.h>
 #endif
 
