@@ -86,7 +86,7 @@ void *processing_thread_func(void *arg)
 
         pthread_mutex_unlock(&shared->lock);
 
-        usleep(POLL_INTERVAL);
+        sleep_us(POLL_INTERVAL);
     }
 
     return NULL;

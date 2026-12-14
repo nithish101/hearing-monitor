@@ -10,6 +10,9 @@
 
 CC       = gcc
 CFLAGS   = -Wall -Wextra -Wpedantic -std=c11 -O2
+# Strict -std=c11 hides POSIX names (sigaction, nanosleep) on glibc, so
+# ask for POSIX.1-2008 explicitly.  macOS shows them either way.
+CPPFLAGS = -D_POSIX_C_SOURCE=200809L
 LDFLAGS  = -lpthread
 
 TARGET   = hearing_monitor
@@ -24,7 +27,7 @@ $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 %.o: %.c shared.h audio.h processing.h gpio.h
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # ── Raspberry Pi target ───────────────────────────────────────────
 

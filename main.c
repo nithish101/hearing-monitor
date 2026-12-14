@@ -242,7 +242,7 @@ int main(void)
         /* ── Drive GPIO indicators ───────────────────────────────── */
         gpio_update(score);
 
-        usleep(DISPLAY_INTERVAL_US);
+        sleep_us(DISPLAY_INTERVAL_US);
         elapsed++;
     }
 

@@ -10,6 +10,7 @@
 #define SHARED_H
 
 #include <pthread.h>
+#include <time.h>
 
 /* ── Threshold & Timing Constants ───────────────────────────────────── */
 
@@ -84,5 +85,22 @@ typedef struct {
     int              running;
     pthread_mutex_t  lock;
 } SharedData;
+
+/* ── Sleeping ───────────────────────────────────────────────────────── */
+
+/*
+ * sleep_us - sleep for the given number of microseconds
+ *
+ * Uses POSIX nanosleep() rather than usleep(), which was removed from
+ * POSIX in 2008 and is hidden by glibc under -std=c11.  A signal may end
+ * the sleep early, which lets the display loop react to Ctrl-C promptly.
+ */
+static inline void sleep_us(long us)
+{
+    struct timespec ts;
+    ts.tv_sec  = us / 1000000L;
+    ts.tv_nsec = (us % 1000000L) * 1000L;
+    nanosleep(&ts, NULL);
+}
 
 #endif /* SHARED_H */

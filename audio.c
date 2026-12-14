@@ -168,7 +168,7 @@ void *audio_thread_func(void *arg)
         pthread_mutex_unlock(&shared->lock);
         /* ── End critical section ─────────────────────────────────── */
 
-        usleep(SAMPLE_INTERVAL_US);
+        sleep_us(SAMPLE_INTERVAL_US);
     }
 
     free(buffer);
@@ -227,7 +227,7 @@ void *audio_thread_func(void *arg)
 
         pthread_mutex_unlock(&shared->lock);
 
-        usleep(SAMPLE_INTERVAL_US);
+        sleep_us(SAMPLE_INTERVAL_US);
     }
 
     return NULL;
