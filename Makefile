@@ -70,6 +70,19 @@ test: clean-tests $(TESTS)
 clean-tests:
 	rm -rf $(TEST_DIR)
 
+# ── Raspberry Pi build check (CI) ─────────────────────────────────
+#
+# Builds the Pi version against the real ALSA library and a stand-in for
+# pigpio (which is only packaged for Raspberry Pi OS), so the hardware
+# code is compiled and linked on every push.  Needs libasound2-dev.
+
+PI_CHECK = $(TEST_DIR)/hearing_monitor_pi
+
+pi-check:
+	@mkdir -p $(TEST_DIR)
+	$(CC) $(CPPFLAGS) -DRASPBERRY_PI -Itests/stubs $(CFLAGS) -Werror -o $(PI_CHECK) \
+		$(SRCS) tests/stubs/pigpio_stub.c $(LDLIBS) -lasound
+
 # ── Convenience targets ───────────────────────────────────────────
 
 run: $(TARGET)
@@ -78,4 +91,4 @@ run: $(TARGET)
 clean: clean-tests
 	rm -f $(OBJS) $(TARGET)
 
-.PHONY: all clean clean-tests run pi test
+.PHONY: all clean clean-tests run pi pi-check test

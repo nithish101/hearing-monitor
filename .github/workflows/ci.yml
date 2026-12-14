@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build with warnings as errors
+        run: make CC=${{ matrix.cc }} CFLAGS="-Wall -Wextra -Wpedantic -std=c11 -O2 -Werror"
+
+      - name: Tests with AddressSanitizer and UBSan
+        run: make test CC=${{ matrix.cc }}
+
+      - name: Simulation starts, runs and stops cleanly on Ctrl-C
+        run: |
+          timeout --preserve-status --signal=INT 3 ./hearing_monitor > run.log
+          grep -q "Hearing Strain Monitor stopped" run.log
+
+  thread-sanitizer:
+    name: Tests with ThreadSanitizer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # TSan cannot map its shadow memory with the runner kernel's default
+      # address randomization (vm.mmap_rnd_bits=32), so lower it.
+      - name: Allow ThreadSanitizer's memory layout
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Tests with ThreadSanitizer
+        run: make test SANITIZE=thread
+
+  raspberry-pi:
+    name: Raspberry Pi build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: Build the Pi version (ALSA + pigpio stand-in)
+        run: make pi-check
+
+      # The runner has no microphone, so the Pi build must report the
+      # capture error and exit with status 1 instead of showing 0 dB.
+      - name: Missing microphone stops with an error
+        run: |
+          set +e
+          timeout 10 ./tests/bin/hearing_monitor_pi > run.log 2> err.log
+          status=$?
+          set -e
+          cat err.log
+          if [ "$status" -ne 1 ]; then
+            echo "expected exit status 1, got $status"
+            exit 1
+          fi
+          grep -q "Audio capture stopped because of an error" err.log
