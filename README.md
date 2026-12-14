@@ -6,16 +6,16 @@ Measures ambient sound in real time and tracks your **noise dose**: how much of 
 
 Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard, coordinated with a mutex and a condition variable.
 
-![Terminal dashboard in simulation mode: 87.4 dB marked LOUD, strain 0.3 / 100, 7h 47m left, status SAFE, low exposure](docs/screenshots/terminal.png)
+![Terminal dashboard in simulation mode: 94.8 dB marked LOUD, daily dose 0.93%, 49m 24s left at this level, status warning LOUD, limit in 49m 24s](docs/screenshots/terminal.png)
 
 <details>
 <summary>20 seconds of the live dashboard (simulation mode)</summary>
 
-![The dashboard updating once per second as the simulated level moves between moderate and loud](docs/screenshots/simulation.gif)
+![The dashboard waiting for its first reading, then updating once per second as the simulated level falls from about 99 dB to 90 dB and the time left grows](docs/screenshots/simulation.gif)
 
 </details>
 
-Captured from `make && ./hearing_monitor` on macOS.
+Captured from `HEARING_MONITOR_SEED=2025 ./hearing_monitor` on Linux: each frame the program printed was rendered to an image with `docs/tools/` and joined into the GIF with ffmpeg.
 
 ## Hardware
 
@@ -193,7 +193,7 @@ This is a hobby project, not a calibrated dosimeter. The MEMS microphone reading
 ├── shared.c          Thread start-up and shutdown, publishing readings, clock-safe waits
 ├── shared.h          Shared data, condition variable, constants, pin assignments
 ├── tests/            Unit and thread tests (test_*.c), smoke.sh, a check helper and a pigpio stand-in
-├── docs/screenshots/ Dashboard screenshot and GIF used in this README
+├── docs/            Dashboard screenshot and GIF, and the scripts that render them
 ├── .github/workflows/ci.yml
 ├── Makefile
 ├── LICENSE
