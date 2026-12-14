@@ -1,0 +1,75 @@
+/*
+ * dose.h - Noise dose using the NIOSH recommended exposure limit
+ *
+ * NIOSH (Criteria for a Recommended Standard: Occupational Noise
+ * Exposure, 1998) allows 85 dBA for 8 hours, and halves the allowed time
+ * for every 3 dB above that (the "3 dB exchange rate"):
+ *
+ *     allowed time T(L) = 8 h / 2^((L - 85) / 3)
+ *
+ *     85 dB → 8 h     88 dB → 4 h     91 dB → 2 h     100 dB → 15 min
+ *
+ * Every second spent at level L uses up 1/T(L) of the day's allowance.
+ * The dose is the sum of those fractions as a percentage, so 100% means
+ * the daily limit has been reached.  Levels below 80 dB are not counted,
+ * matching the threshold NIOSH dosimeters integrate from.
+ *
+ * The 3 dB rule comes from sound energy: +3 dB is twice the energy, so
+ * it does the same harm in half the time.
+ *
+ * These are pure functions with no shared state, so they can be tested
+ * directly and called from any thread.
+ */
+
+#ifndef DOSE_H
+#define DOSE_H
+
+#define DOSE_CRITERION_DB       85.0     /* level allowed for a full day    */
+#define DOSE_CRITERION_SECONDS  28800.0  /* 8 hours                         */
+#define DOSE_EXCHANGE_DB        3.0      /* +3 dB halves the allowed time   */
+#define DOSE_THRESHOLD_DB       80.0     /* quieter levels add no dose      */
+
+/*
+ * dose_allowed_seconds - how long a level can last before the dose
+ *                        reaches 100%
+ *
+ * @param db  Sound level in dB
+ * @return    Seconds, or INFINITY below DOSE_THRESHOLD_DB (or for NaN)
+ */
+double dose_allowed_seconds(double db);
+
+/*
+ * dose_add - add the dose from `seconds` spent at `db`
+ *
+ * @param dose     Dose so far, in percent (may already exceed 100)
+ * @param db       Sound level during the interval
+ * @param seconds  Length of the interval; negative values add nothing
+ * @return         New dose in percent
+ */
+double dose_add(double dose, double db, double seconds);
+
+/*
+ * dose_seconds_left - time until the dose reaches 100% if `db` persists
+ *
+ * @return  0 once the dose is at or above 100%, INFINITY when `db` is
+ *          below DOSE_THRESHOLD_DB (the dose would never grow)
+ */
+double dose_seconds_left(double dose, double db);
+
+/*
+ * dose_interval_seconds - how long a reading should count for
+ *
+ * Readings are nominally `nominal` seconds apart, but the real spacing
+ * drifts (capture time, scheduling).  Using the measured gap keeps the
+ * dose honest; capping it at twice the nominal interval stops a stalled
+ * microphone from charging minutes of exposure to one old reading.
+ *
+ * @param previous  Time of the previous reading (seconds, monotonic),
+ *                  or a negative value if this is the first reading
+ * @param now       Time of this reading
+ * @param nominal   Expected spacing between readings
+ * @return          Seconds in [0, 2 × nominal]
+ */
+double dose_interval_seconds(double previous, double now, double nominal);
+
+#endif /* DOSE_H */

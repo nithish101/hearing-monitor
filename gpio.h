@@ -30,15 +30,15 @@ int gpio_init(void);
 void gpio_shutdown(void);
 
 /*
- * gpio_update - set LED and buzzer state based on the current strain score
+ * gpio_update - set LED and buzzer state based on the current noise dose
  *
- * Score ranges:
+ * Dose ranges (percent of the daily limit):
  *   [ 0, 60)  → green LED on, others off
  *   [60, 80)  → yellow LED on, others off
  *   [80,100)  → red LED on, others off
  *   [100]     → red LED on + buzzer pulsing
  *
- * @param score  Current strain score (0–100)
+ * @param score  Current noise dose in percent, capped at 100
  */
 void gpio_update(float score);
 

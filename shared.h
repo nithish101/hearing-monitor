@@ -15,22 +15,11 @@
 /* ── Threshold & Timing Constants ───────────────────────────────────── */
 
 /*
- * STRAIN_THRESHOLD represents the maximum cumulative strain before
- * "temporary hearing fatigue" is reached.  The value is unitless and
- * chosen so that continuous exposure to 85 dB (OSHA action level) for
- * ~8 hours maps roughly to 100%.
- *
- *   85 dB × 3600 s/hr × 8 hr ≈ 2,448,000
- *
- * We round to 2,400,000 for clarity.
- */
-#define STRAIN_THRESHOLD  2400000.0f
-
-/*
  * SAMPLE_INTERVAL_US is the sleep duration (in microseconds) between
  * audio samples in the producer thread.  1 000 000 µs = 1 Hz sampling.
  */
 #define SAMPLE_INTERVAL_US  1000000
+#define SAMPLE_INTERVAL_S   (SAMPLE_INTERVAL_US / 1000000.0)
 
 /*
  * DISPLAY_INTERVAL_US is the sleep duration (in microseconds) between
@@ -40,8 +29,12 @@
 
 /* ── Alert Thresholds ───────────────────────────────────────────────── */
 
-#define ALERT_WARNING   60.0f   /* score ≥ 60 → yellow warning   */
-#define ALERT_DANGER    80.0f   /* score ≥ 80 → red danger alert  */
+/*
+ * Alerts compare the noise dose, as a percentage of the daily limit (see
+ * dose.h), with these levels.  100% means the limit has been reached.
+ */
+#define ALERT_WARNING   60.0f   /* dose ≥ 60% → yellow warning   */
+#define ALERT_DANGER    80.0f   /* dose ≥ 80% → red danger alert  */
 
 /* ── GPIO Pin Assignments (BCM numbering) ───────────────────────────── */
 
@@ -67,10 +60,12 @@
  * SharedData is the central communication structure between threads.
  *
  * Fields:
- *   db        – latest decibel reading produced by the audio thread
- *   strain    – cumulative strain value updated by the processing thread
- *   score     – normalized strain score (0–100)
- *   time_left – estimated seconds until threshold is reached
+ *   db          – latest decibel reading produced by the audio thread
+ *   sample_time – when that reading was taken (monotonic_seconds())
+ *   dose        – noise dose so far, as a percentage of the daily limit;
+ *                 updated by the processing thread and not capped at 100
+ *   time_left   – seconds until the dose reaches 100% if the current level
+ *                 persists; INFINITY when the level adds no dose
  *   updated   – flag: 1 when audio thread has written a new sample that
  *               the processing thread has not yet consumed
  *   running   – flag: 0 signals all threads to exit their loops
@@ -84,9 +79,9 @@
  */
 typedef struct {
     float            db;
-    float            strain;
-    float            score;
-    float            time_left;
+    double           sample_time;
+    double           dose;
+    double           time_left;
     int              updated;
     int              running;
     int              failed;
@@ -109,6 +104,19 @@ static inline void sleep_us(long us)
     ts.tv_sec  = us / 1000000L;
     ts.tv_nsec = (us % 1000000L) * 1000L;
     nanosleep(&ts, NULL);
+}
+
+/*
+ * monotonic_seconds - seconds on a clock that never jumps backwards
+ *
+ * Used to measure the real spacing between samples, which wall-clock
+ * time cannot do reliably (NTP or the user can change it).
+ */
+static inline double monotonic_seconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
 }
 
 /*

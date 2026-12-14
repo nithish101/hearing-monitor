@@ -32,8 +32,10 @@
 #include <unistd.h>
 #include <signal.h>
 #include <pthread.h>
+#include <math.h>
 
 #include "shared.h"
+#include "dose.h"
 #include "audio.h"
 #include "processing.h"
 #include "gpio.h"
@@ -106,10 +108,10 @@ static void stop_workers(void)
 
 /* ── Display Helpers ────────────────────────────────────────────────── */
 
-static void format_time(float seconds, char *buf, size_t bufsize)
+static void format_time(double seconds, char *buf, size_t bufsize)
 {
-    if (seconds >= 99999.0f) {
-        snprintf(buf, bufsize, "  ∞");
+    if (isinf(seconds)) {
+        snprintf(buf, bufsize, "∞");
         return;
     }
     int s = (int)seconds;
@@ -153,13 +155,16 @@ static void render_bar(float score, int width)
     printf(RESET);
 }
 
-static void print_dashboard(float db, float score, float time_left, int elapsed)
+static void print_dashboard(float db, double dose, double time_left, int elapsed)
 {
+    /* Bar, colors and alerts use the dose capped at the daily limit */
+    float score = dose > 100.0 ? 100.0f : (float)dose;
+
     char time_buf[64];
     format_time(time_left, time_buf, sizeof(time_buf));
 
     char elapsed_buf[64];
-    format_time((float)elapsed, elapsed_buf, sizeof(elapsed_buf));
+    format_time((double)elapsed, elapsed_buf, sizeof(elapsed_buf));
 
     printf("\033[H\033[2J");
 
@@ -182,14 +187,20 @@ static void print_dashboard(float db, float score, float time_left, int elapsed)
     else                   printf("   " DIM "🔵 QUIET" RESET);
     printf("\n");
 
-    /* Strain bar */
-    printf("  ║  " DIM "Strain:" RESET "      ");
+    /* Dose bar: share of the day's NIOSH allowance used so far */
+    printf("  ║  " DIM "Noise dose:" RESET "  ");
     render_bar(score, 25);
-    printf("  %s%5.1f" RESET " / 100\n", score_color(score), score);
+    printf("  %s%5.1f%%" RESET DIM " of daily limit" RESET "\n",
+           score_color(score), dose);
 
-    /* Time remaining */
-    printf("  ║  " DIM "Time Left:" RESET "   %s%-18s" RESET "\n",
+    /* Time until the dose reaches 100% at the current level */
+    printf("  ║  " DIM "Time Left:" RESET "   %s%s" RESET,
            score_color(score), time_buf);
+    if (isinf(time_left))
+        printf(DIM "  (below %.0f dB, adds no dose)" RESET, DOSE_THRESHOLD_DB);
+    else if (time_left > 0.0)
+        printf(DIM "  at this level" RESET);
+    printf("\n");
 
     /* Elapsed time */
     printf("  ║  " DIM "Elapsed:" RESET "     %-18s\n", elapsed_buf);
@@ -199,7 +210,7 @@ static void print_dashboard(float db, float score, float time_left, int elapsed)
     /* Status line with alert */
     printf("  ║  " DIM "Status:" RESET "  ");
     if (score >= 100.0f) {
-        printf(BOLD BG_RED WHITE "  🛑  THRESHOLD REACHED — TAKE A BREAK  " RESET);
+        printf(BOLD BG_RED WHITE "  🛑  DAILY LIMIT REACHED — TAKE A BREAK  " RESET);
     } else if (score >= ALERT_DANGER) {
         printf(BOLD RED "  ⛔  DANGER — HIGH EXPOSURE  " RESET);
     } else if (score >= ALERT_WARNING) {
@@ -269,7 +280,8 @@ int main(void)
     /* ── Display loop (runs on main thread) ──────────────────────── */
     int elapsed = 0;
     while (1) {
-        float db, score, time_left;
+        float db;
+        double dose, time_left;
 
         if (stop_requested) {
             stop_workers();
@@ -282,14 +294,14 @@ int main(void)
             break;
         }
         db        = shared.db;
-        score     = shared.score;
+        dose      = shared.dose;
         time_left = shared.time_left;
         pthread_mutex_unlock(&shared.lock);
 
-        print_dashboard(db, score, time_left, elapsed);
+        print_dashboard(db, dose, time_left, elapsed);
 
         /* ── Drive GPIO indicators ───────────────────────────────── */
-        gpio_update(score);
+        gpio_update(dose > 100.0 ? 100.0f : (float)dose);
 
         sleep_us(DISPLAY_INTERVAL_US);
         elapsed++;
@@ -308,7 +320,7 @@ int main(void)
     gpio_shutdown();
 
     printf("\n" BOLD CYAN "  Hearing Strain Monitor stopped." RESET "\n");
-    printf(DIM "  Final strain score: %.1f / 100\n" RESET, shared.score);
+    printf(DIM "  Final noise dose: %.1f%% of the daily limit\n" RESET, shared.dose);
     printf(DIM "  Total monitoring time: %d seconds\n" RESET, elapsed);
 
     if (failed) {

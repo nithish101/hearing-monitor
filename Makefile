@@ -14,12 +14,12 @@ CFLAGS   = -Wall -Wextra -Wpedantic -std=c11 -O2
 # Strict -std=c11 hides POSIX names (sigaction, nanosleep) on glibc, so
 # ask for POSIX.1-2008 explicitly.  macOS shows them either way.
 CPPFLAGS = -D_POSIX_C_SOURCE=200809L
-LDLIBS   = -lpthread
+LDLIBS   = -lpthread -lm
 
 TARGET   = hearing_monitor
-SRCS     = main.c audio.c processing.c gpio.c sim.c
+SRCS     = main.c audio.c processing.c gpio.c sim.c dose.c
 OBJS     = $(SRCS:.c=.o)
-HEADERS  = shared.h audio.h processing.h gpio.h sim.h
+HEADERS  = shared.h audio.h processing.h gpio.h sim.h dose.h
 
 # ── Default target (simulation mode) ───────────────────────────────
 
@@ -34,7 +34,7 @@ $(TARGET): $(OBJS)
 # ── Raspberry Pi target ───────────────────────────────────────────
 
 pi: CFLAGS += -DRASPBERRY_PI
-pi: LDLIBS += -lasound -lpigpio -lm
+pi: LDLIBS += -lasound -lpigpio
 pi: clean $(TARGET)
 
 # ── Tests ─────────────────────────────────────────────────────────
@@ -49,13 +49,14 @@ ifneq ($(strip $(SANITIZE)),)
 TEST_CFLAGS += -fsanitize=$(SANITIZE) -fno-sanitize-recover=all
 endif
 TEST_DIR    = tests/bin
-TESTS       = $(TEST_DIR)/test_sim
+TESTS       = $(TEST_DIR)/test_sim $(TEST_DIR)/test_dose
 
 $(TEST_DIR)/test_sim: tests/test_sim.c sim.c sim.h tests/check.h
+$(TEST_DIR)/test_dose: tests/test_dose.c dose.c dose.h tests/check.h
 
 $(TEST_DIR)/%:
 	@mkdir -p $(TEST_DIR)
-	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS) -lm
+	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
 # Rebuild every time so a change of SANITIZE always takes effect.
 test: clean-tests $(TESTS)
