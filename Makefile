@@ -15,10 +15,15 @@ CFLAGS   = -Wall -Wextra -Wpedantic -std=c11 -O2
 # Strict -std=c11 hides POSIX names (sigaction, nanosleep) on glibc, so
 # ask for POSIX.1-2008 explicitly.  macOS shows them either way.
 CPPFLAGS = -D_POSIX_C_SOURCE=200809L
+ifeq ($(shell uname -s),Darwin)
+# On macOS, _POSIX_C_SOURCE hides Darwin extensions such as
+# pthread_cond_timedwait_relative_np; this brings them back.
+CPPFLAGS += -D_DARWIN_C_SOURCE
+endif
 LDLIBS   = -lpthread -lm
 
 TARGET   = hearing_monitor
-SRCS     = main.c audio.c processing.c gpio.c sim.c dose.c display.c
+SRCS     = main.c audio.c processing.c gpio.c sim.c dose.c display.c shared.c
 OBJS     = $(SRCS:.c=.o)
 HEADERS  = shared.h audio.h processing.h gpio.h sim.h dose.h display.h
 
@@ -56,7 +61,7 @@ TESTS       = $(TEST_DIR)/test_sim $(TEST_DIR)/test_dose $(TEST_DIR)/test_displa
 $(TEST_DIR)/test_sim: tests/test_sim.c sim.c sim.h tests/check.h
 $(TEST_DIR)/test_dose: tests/test_dose.c dose.c dose.h tests/check.h
 $(TEST_DIR)/test_display: tests/test_display.c display.c dose.c display.h dose.h shared.h tests/check.h
-$(TEST_DIR)/test_pipeline: tests/test_pipeline.c processing.c audio.c sim.c dose.c \
+$(TEST_DIR)/test_pipeline: tests/test_pipeline.c processing.c audio.c sim.c dose.c shared.c \
                            $(HEADERS) tests/check.h
 
 $(TEST_DIR)/%:

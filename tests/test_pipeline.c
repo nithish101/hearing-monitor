@@ -17,36 +17,14 @@
 
 static void shared_setup(SharedData *shared)
 {
-    memset(shared, 0, sizeof(*shared));
-    shared->running = 1;
-    pthread_mutex_init(&shared->lock, NULL);
-    pthread_cond_init(&shared->changed, NULL);
-}
-
-static void shared_teardown(SharedData *shared)
-{
-    pthread_cond_destroy(&shared->changed);
-    pthread_mutex_destroy(&shared->lock);
-}
-
-static void stop(SharedData *shared)
-{
-    pthread_mutex_lock(&shared->lock);
-    shared->running = 0;
-    pthread_cond_broadcast(&shared->changed);
-    pthread_mutex_unlock(&shared->lock);
+    CHECK(shared_init(shared) == 0);
 }
 
 /* Act as the producer: write one reading and wait until it is consumed */
 static int produce(SharedData *shared, double db, double when)
 {
-    pthread_mutex_lock(&shared->lock);
-    shared->db          = (float)db;
-    shared->sample_time = when;
-    shared->readings++;
-    shared->updated     = 1;
-    pthread_cond_broadcast(&shared->changed);
-    pthread_mutex_unlock(&shared->lock);
+    if (!shared_publish(shared, (float)db, when))
+        return 0;
 
     for (int i = 0; i < 2000; i++) {          /* up to about 2 seconds */
         pthread_mutex_lock(&shared->lock);
@@ -95,9 +73,9 @@ static void test_consumer_accumulates_dose(void)
     pthread_mutex_unlock(&shared.lock);
     CHECK_NEAR(time_left, dose_seconds_left(dose2, 94.0), 1e-9);
 
-    stop(&shared);
+    shared_stop(&shared, 0);
     CHECK(pthread_join(tid, NULL) == 0);
-    shared_teardown(&shared);
+    shared_destroy(&shared);
 }
 
 /* A consumer waiting for its first sample still stops when asked */
@@ -111,12 +89,12 @@ static void test_consumer_stops_while_waiting(void)
     sleep_us(20000);
 
     double before = monotonic_seconds();
-    stop(&shared);
+    shared_stop(&shared, 0);
     CHECK(pthread_join(tid, NULL) == 0);
     CHECK(monotonic_seconds() - before < 0.5);
     CHECK(shared.dose == 0.0);
 
-    shared_teardown(&shared);
+    shared_destroy(&shared);
 }
 
 /*
@@ -134,23 +112,58 @@ static void test_simulation_pipeline_stops_promptly(void)
     CHECK(pthread_create(&proc_tid, NULL, processing_thread_func, &shared) == 0);
 
     /* The first simulated reading is written straight away */
+    double started = monotonic_seconds();
     unsigned long readings = 0;
+    double sample_time = 0.0;
+    float db = 0.0f;
     for (int i = 0; i < 2000 && readings == 0; i++) {
         sleep_us(1000);
         pthread_mutex_lock(&shared.lock);
-        readings = shared.readings;
+        readings    = shared.readings;
+        sample_time = shared.sample_time;
+        db          = shared.db;
         pthread_mutex_unlock(&shared.lock);
     }
     CHECK(readings >= 1);
+    /* The producer stamps each reading with the current monotonic time */
+    CHECK(sample_time >= started - 0.5 && sample_time <= monotonic_seconds());
+    CHECK(db >= 55.0f && db <= 105.0f);
 
     double before = monotonic_seconds();
-    stop(&shared);
+    shared_stop(&shared, 0);
     CHECK(pthread_join(audio_tid, NULL) == 0);
     CHECK(pthread_join(proc_tid, NULL) == 0);
     CHECK(monotonic_seconds() - before < 0.5);
     CHECK(shared.failed == 0);
 
-    shared_teardown(&shared);
+    shared_destroy(&shared);
+}
+
+/* shared_init starts with no limit in sight and nothing measured */
+static void test_init_state(void)
+{
+    SharedData shared;
+    CHECK(shared_init(&shared) == 0);
+    CHECK(shared.running == 1);
+    CHECK(shared.readings == 0);
+    CHECK(shared.dose == 0.0);
+    CHECK(isinf(shared.time_left));
+    shared_destroy(&shared);
+}
+
+/* Publishing after shutdown has started writes nothing */
+static void test_publish_after_stop(void)
+{
+    SharedData shared;
+    CHECK(shared_init(&shared) == 0);
+    shared_stop(&shared, 0);
+    CHECK(shared_publish(&shared, 90.0f, 5.0) == 0);
+    CHECK(shared.readings == 0);
+    CHECK(shared.updated == 0);
+    CHECK(shared.failed == 0);
+    shared_stop(&shared, 1);
+    CHECK(shared.failed == 1);
+    shared_destroy(&shared);
 }
 
 /* wait_while_running sleeps the full time when nobody stops it */
@@ -164,7 +177,7 @@ static void test_wait_while_running_times_out(void)
     double waited = monotonic_seconds() - before;
     CHECK(waited >= 0.045 && waited < 0.5);
 
-    shared_teardown(&shared);
+    shared_destroy(&shared);
 }
 
 int main(void)
@@ -173,5 +186,7 @@ int main(void)
     test_consumer_stops_while_waiting();
     test_simulation_pipeline_stops_promptly();
     test_wait_while_running_times_out();
+    test_init_state();
+    test_publish_after_stop();
     return check_report("test_pipeline");
 }

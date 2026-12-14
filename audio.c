@@ -13,10 +13,11 @@
  *   random fluctuations with an exponential moving average.
  *
  * Concurrency notes:
- *   - Writes to shared->db, shared->sample_time and shared->updated are
- *     always done while holding the mutex lock.
- *   - The lock is held for the minimum time necessary (lock -> write ->
- *     broadcast -> unlock) to avoid blocking the consumer thread.
+ *   - Every reading is written with shared_publish(), which sets db,
+ *     sample_time, readings and updated and wakes the consumer, all under
+ *     the mutex, holding it only for those few writes.
+ *   - Errors call shared_stop(shared, 1), which stops every thread and
+ *     makes main exit with a failure status.
  *   - Between samples the thread waits on shared->changed with a timeout,
  *     so a shutdown wakes it at once instead of after its sleep.
  */
@@ -55,21 +56,6 @@
  * Floor value to prevent log10(0) when the mic reads silence.
  */
 #define DB_FLOOR  30.0f
-
-/*
- * stop_with_error - stop every thread because capture cannot continue
- *
- * Without this, a failed microphone left the dashboard running forever
- * at 0 dB, which looks exactly like a quiet room.
- */
-static void stop_with_error(SharedData *shared)
-{
-    pthread_mutex_lock(&shared->lock);
-    shared->running = 0;
-    shared->failed  = 1;
-    pthread_cond_broadcast(&shared->changed);
-    pthread_mutex_unlock(&shared->lock);
-}
 
 /*
  * alsa_init - open and configure the ALSA capture device
@@ -150,7 +136,7 @@ void *audio_thread_func(void *arg)
 
     if (alsa_init(&handle) != 0) {
         fprintf(stderr, "audio: ALSA init failed, thread exiting\n");
-        stop_with_error(shared);
+        shared_stop(shared, 1);
         return NULL;
     }
 
@@ -158,7 +144,7 @@ void *audio_thread_func(void *arg)
     if (!buffer) {
         fprintf(stderr, "audio: malloc failed\n");
         snd_pcm_close(handle);
-        stop_with_error(shared);
+        shared_stop(shared, 1);
         return NULL;
     }
 
@@ -171,7 +157,7 @@ void *audio_thread_func(void *arg)
             continue;
         } else if (rc < 0) {
             fprintf(stderr, "audio: read error: %s\n", snd_strerror((int)rc));
-            stop_with_error(shared);
+            shared_stop(shared, 1);
             break;
         } else if (rc == 0) {
             /* No frames yet; computing RMS over 0 samples would divide by 0 */
@@ -180,22 +166,8 @@ void *audio_thread_func(void *arg)
 
         float db = compute_db(buffer, (int)rc);
 
-        /* ── Critical section: write sample to shared buffer ──────── */
-        pthread_mutex_lock(&shared->lock);
-
-        if (!shared->running) {
-            pthread_mutex_unlock(&shared->lock);
+        if (!shared_publish(shared, db, monotonic_seconds()))
             break;
-        }
-
-        shared->db          = db;
-        shared->sample_time = monotonic_seconds();
-        shared->readings++;
-        shared->updated     = 1;
-        pthread_cond_broadcast(&shared->changed);
-
-        pthread_mutex_unlock(&shared->lock);
-        /* ── End critical section ─────────────────────────────────── */
 
         if (!wait_while_running(shared, SAMPLE_INTERVAL_US))
             break;
@@ -224,20 +196,8 @@ void *audio_thread_func(void *arg)
     while (1) {
         float db = sim_next(&sim);
 
-        pthread_mutex_lock(&shared->lock);
-
-        if (!shared->running) {
-            pthread_mutex_unlock(&shared->lock);
+        if (!shared_publish(shared, db, monotonic_seconds()))
             break;
-        }
-
-        shared->db          = db;
-        shared->sample_time = monotonic_seconds();
-        shared->readings++;
-        shared->updated     = 1;
-        pthread_cond_broadcast(&shared->changed);
-
-        pthread_mutex_unlock(&shared->lock);
 
         if (!wait_while_running(shared, SAMPLE_INTERVAL_US))
             break;

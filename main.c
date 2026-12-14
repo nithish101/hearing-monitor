@@ -86,17 +86,6 @@ static void install_signal_handlers(void)
     sigaction(SIGTERM, &sa, NULL);
 }
 
-/*
- * stop_workers - tell every worker thread to leave its loop
- */
-static void stop_workers(void)
-{
-    pthread_mutex_lock(&shared.lock);
-    shared.running = 0;
-    pthread_cond_broadcast(&shared.changed);
-    pthread_mutex_unlock(&shared.lock);
-}
-
 /* ── Main ───────────────────────────────────────────────────────────── */
 
 int main(void)
@@ -104,10 +93,10 @@ int main(void)
     pthread_t audio_tid, proc_tid;
 
     /* ── Initialize shared data ──────────────────────────────────── */
-    memset(&shared, 0, sizeof(shared));
-    shared.running = 1;
-    pthread_mutex_init(&shared.lock, NULL);
-    pthread_cond_init(&shared.changed, NULL);
+    if (shared_init(&shared) != 0) {
+        fprintf(stderr, "error: could not create the thread synchronization objects\n");
+        return 1;
+    }
 
     /* ── Initialize GPIO (no-op on non-Pi) ───────────────────────── */
     if (gpio_init() != 0) {
@@ -137,7 +126,7 @@ int main(void)
     }
     if (pthread_create(&proc_tid, NULL, processing_thread_func, &shared) != 0) {
         perror("pthread_create(processing)");
-        stop_workers();
+        shared_stop(&shared, 0);
         pthread_join(audio_tid, NULL);
         gpio_shutdown();
         return 1;
@@ -163,7 +152,7 @@ int main(void)
 
     while (1) {
         if (stop_requested) {
-            stop_workers();
+            shared_stop(&shared, 0);
             break;
         }
 
@@ -199,8 +188,7 @@ int main(void)
     int    failed     = shared.failed;
     double final_dose = shared.dose;
 
-    pthread_cond_destroy(&shared.changed);
-    pthread_mutex_destroy(&shared.lock);
+    shared_destroy(&shared);
 
     gpio_shutdown();
 

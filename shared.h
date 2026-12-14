@@ -91,7 +91,61 @@ typedef struct {
     pthread_cond_t   changed;
 } SharedData;
 
-/* ── Sleeping ───────────────────────────────────────────────────────── */
+/* ── Lifecycle ──────────────────────────────────────────────────────── */
+
+/*
+ * shared_init - zero the structure, set running, and create the mutex and
+ *               condition variable
+ *
+ * The condition variable is set to time its waits on the monotonic clock
+ * where the platform allows it, so stepping the wall clock (NTP, `date`,
+ * a Pi with no real-time clock catching up at boot) cannot stretch or cut
+ * short a wait.  main() and the tests both use this, so they cannot drift
+ * apart.
+ *
+ * @return  0 on success, -1 if a pthread object could not be created
+ */
+int shared_init(SharedData *shared);
+
+/*
+ * shared_destroy - release the mutex and condition variable
+ *
+ * Call only after every thread using `shared` has been joined.
+ */
+void shared_destroy(SharedData *shared);
+
+/* ── Producer and Shutdown ──────────────────────────────────────────── */
+
+/*
+ * shared_publish - write a new reading and wake the consumer
+ *
+ * Sets db, sample_time and updated, counts the reading and broadcasts on
+ * shared->changed, all under the lock.  Every producer (microphone,
+ * simulation, tests) goes through this one function.
+ *
+ * @param when  Time of the reading from monotonic_seconds()
+ * @return      1 if written, 0 if shutdown had started (nothing written)
+ */
+int shared_publish(SharedData *shared, float db, double when);
+
+/*
+ * shared_stop - tell every thread to leave its loop and wake them all
+ *
+ * @param failed  1 if stopping because of an error, so main exits with
+ *                a failure status; 0 for a normal shutdown
+ */
+void shared_stop(SharedData *shared, int failed);
+
+/* ── Time ───────────────────────────────────────────────────────────── */
+
+/*
+ * monotonic_seconds - seconds on a clock that never jumps backwards
+ *
+ * Used to measure the real spacing between samples and to time waits,
+ * which wall-clock time cannot do reliably (NTP or the user can change
+ * it at any moment).
+ */
+double monotonic_seconds(void);
 
 /*
  * sleep_us - sleep for the given number of microseconds
@@ -100,26 +154,7 @@ typedef struct {
  * POSIX in 2008 and is hidden by glibc under -std=c11.  A signal may end
  * the sleep early, which lets the display loop react to Ctrl-C promptly.
  */
-static inline void sleep_us(long us)
-{
-    struct timespec ts;
-    ts.tv_sec  = us / 1000000L;
-    ts.tv_nsec = (us % 1000000L) * 1000L;
-    nanosleep(&ts, NULL);
-}
-
-/*
- * monotonic_seconds - seconds on a clock that never jumps backwards
- *
- * Used to measure the real spacing between samples, which wall-clock
- * time cannot do reliably (NTP or the user can change it).
- */
-static inline double monotonic_seconds(void)
-{
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
-}
+void sleep_us(long us);
 
 /*
  * wait_while_running - sleep for up to `us` microseconds, waking early
@@ -127,29 +162,11 @@ static inline double monotonic_seconds(void)
  *
  * Worker threads use this between samples instead of sleep_us(), so a
  * shutdown request reaches them at once rather than after their sleep.
- * The caller must not hold shared->lock.
+ * The time is measured on the monotonic clock.  The caller must not hold
+ * shared->lock.
  *
  * @return  The value of shared->running when the wait ends
  */
-static inline int wait_while_running(SharedData *shared, long us)
-{
-    struct timespec deadline;
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_sec  += us / 1000000L;
-    deadline.tv_nsec += (us % 1000000L) * 1000L;
-    if (deadline.tv_nsec >= 1000000000L) {
-        deadline.tv_sec  += 1;
-        deadline.tv_nsec -= 1000000000L;
-    }
-
-    pthread_mutex_lock(&shared->lock);
-    int rc = 0;
-    while (shared->running && rc == 0)
-        rc = pthread_cond_timedwait(&shared->changed, &shared->lock, &deadline);
-    int running = shared->running;
-    pthread_mutex_unlock(&shared->lock);
-
-    return running;
-}
+int wait_while_running(SharedData *shared, long us);
 
 #endif /* SHARED_H */
