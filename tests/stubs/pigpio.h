@@ -10,11 +10,16 @@
 #ifndef PIGPIO_STUB_H
 #define PIGPIO_STUB_H
 
-#define PI_OUTPUT 1
+#include <stdint.h>
 
-int  gpioInitialise(void);
-void gpioTerminate(void);
-int  gpioSetMode(unsigned gpio, unsigned mode);
-int  gpioWrite(unsigned gpio, unsigned level);
+#define PI_OUTPUT            1
+#define PI_CFG_NOSIGHANDLER  (1 << 10)
+
+uint32_t gpioCfgGetInternals(void);
+int      gpioCfgSetInternals(uint32_t cfgVal);
+int      gpioInitialise(void);
+void     gpioTerminate(void);
+int      gpioSetMode(unsigned gpio, unsigned mode);
+int      gpioWrite(unsigned gpio, unsigned level);
 
 #endif /* PIGPIO_STUB_H */

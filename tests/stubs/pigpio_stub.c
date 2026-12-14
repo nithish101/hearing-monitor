@@ -1,16 +1,56 @@
 /*
  * pigpio_stub.c - stand-in for the pigpio library, for CI only
  *
- * gpioInitialise() fails, as it does on a machine without a Pi's GPIO
- * header, so the program takes its "continuing without hardware
- * indicators" path.
+ * By default gpioInitialise() fails, as it does on a machine without a
+ * Pi's GPIO header, so the program takes its "continuing without
+ * hardware indicators" path.
+ *
+ * With PIGPIO_STUB_THREADS=1 it succeeds instead and, like the real
+ * library, starts a helper thread of its own first.  That thread must
+ * never take a stop signal meant for the program, which CI checks by
+ * running the smoke test against this mode.
  */
+
+#include <pthread.h>
+#include <stdlib.h>
+#include <time.h>
 
 #include "pigpio.h"
 
+static uint32_t internals = 0;
+
+uint32_t gpioCfgGetInternals(void)
+{
+    return internals;
+}
+
+int gpioCfgSetInternals(uint32_t cfgVal)
+{
+    internals = cfgVal;
+    return 0;
+}
+
+/* Sleeps forever, as pigpio's alert and FIFO threads mostly do */
+static void *helper_thread(void *arg)
+{
+    (void)arg;
+    struct timespec hour = { 3600, 0 };
+    while (1)
+        nanosleep(&hour, NULL);
+    return NULL;
+}
+
 int gpioInitialise(void)
 {
-    return -1;
+    const char *threads = getenv("PIGPIO_STUB_THREADS");
+    if (!threads || threads[0] != '1')
+        return -1;
+
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, helper_thread, NULL) != 0)
+        return -1;
+    pthread_detach(tid);
+    return 0;
 }
 
 void gpioTerminate(void)

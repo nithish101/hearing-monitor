@@ -36,6 +36,14 @@ static void all_off(void)
 
 int gpio_init(void)
 {
+    /*
+     * pigpio installs its own handlers for most signals, which would end
+     * the program without the clean shutdown in main.c.  Turn them off:
+     * main.c already blocks the stop signals before this runs, and the
+     * helper threads pigpio starts inherit that mask.
+     */
+    gpioCfgSetInternals(gpioCfgGetInternals() | PI_CFG_NOSIGHANDLER);
+
     if (gpioInitialise() < 0) {
         fprintf(stderr, "gpio: pigpio init failed (run as root?)\n");
         return -1;

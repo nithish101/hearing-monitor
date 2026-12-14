@@ -111,23 +111,28 @@ static void *signal_thread_func(void *arg)
 /*
  * block_stop_signals - block the stop signals in this thread and in every
  *                      thread created after it
+ *
+ * Called first thing in main(), before gpio_init(): pigpio starts helper
+ * threads of its own, and a thread created before the signals were
+ * blocked could take a stop signal and lose it.
  */
 static void block_stop_signals(void)
 {
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = ignore_signal;
-    sigemptyset(&sa.sa_mask);
-
     sigemptyset(&stop_signals);
     sigaddset(&stop_signals, SIGINT);
     sigaddset(&stop_signals, SIGTERM);
     sigaddset(&stop_signals, SIGHUP);
 
+    /* Blocked before the handler goes in, so no signal can slip between */
+    pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = ignore_signal;
+    sigemptyset(&sa.sa_mask);
     sigaction(SIGINT,  &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGHUP,  &sa, NULL);
-    pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
 }
 
 /*
@@ -147,6 +152,13 @@ static void stop_signal_thread(pthread_t tid)
 int main(void)
 {
     pthread_t audio_tid, proc_tid;
+
+    /*
+     * Stop signals are blocked before anything else, so every thread
+     * created from here on (ours and pigpio's) inherits the mask and only
+     * the signal thread ever takes a stop signal.
+     */
+    block_stop_signals();
 
     /* ── Check options before anything starts ────────────────────── */
 #ifndef RASPBERRY_PI
@@ -176,13 +188,7 @@ int main(void)
         fprintf(stderr, "warning: GPIO init failed, continuing without hardware indicators\n");
     }
 
-    /* ── Signals, then worker threads ─────────────────────────────── */
-    /*
-     * Blocked before any thread starts, so every thread inherits the
-     * mask and only the signal thread ever takes a stop signal.
-     */
-    block_stop_signals();
-
+    /* ── Signal thread, then worker threads ───────────────────────── */
     pthread_t signal_tid;
     if (pthread_create(&signal_tid, NULL, signal_thread_func, NULL) != 0) {
         perror("pthread_create(signals)");

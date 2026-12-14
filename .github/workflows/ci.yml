@@ -100,6 +100,14 @@ jobs:
           grep -a -q "30.0 *dB" run.log
           grep -a -q "Final noise dose: 0.00%" run.log
 
+      # The real pigpio starts helper threads in gpioInitialise().  With
+      # PIGPIO_STUB_THREADS=1 the stand-in does the same and succeeds, so
+      # this checks that none of those threads can swallow a stop signal.
+      - name: Stop signals still work while GPIO runs its own threads
+        run: |
+          PIGPIO_STUB_THREADS=1 HEARING_MONITOR_DEVICE=null timeout -k 5 60 \
+            tests/smoke.sh ./tests/bin/hearing_monitor_pi pi
+
   macos:
     name: Build and test (macOS)
     runs-on: macos-15
