@@ -9,8 +9,8 @@
  *   decibel value using 20 * log10(rms / reference).
  *
  * On other platforms (simulation mode):
- *   Generates realistic dB readings using an exponential moving average
- *   to smooth random fluctuations.
+ *   Generates realistic dB readings with the model in sim.c, which smooths
+ *   random fluctuations with an exponential moving average.
  *
  * Concurrency notes:
  *   - Writes to shared->db and shared->updated are always done while
@@ -29,6 +29,7 @@
 #endif
 
 #include "audio.h"
+#include "sim.h"
 
 /* ══════════════════════════════════════════════════════════════════════
  *  RASPBERRY PI: ALSA I2S Microphone Capture
@@ -184,36 +185,15 @@ void *audio_thread_func(void *arg)
  *  SIMULATION: generate realistic dB values for testing
  * ══════════════════════════════════════════════════════════════════════ */
 
-#define DB_MIN          55.0f
-#define DB_MAX         105.0f
-#define EMA_ALPHA        0.3f
-#define FLUCTUATION      8
-
-static float simulate_db(float *prev_db)
-{
-    float raw;
-
-    if (*prev_db == 0.0f) {
-        raw = DB_MIN + (float)(rand() % (int)(DB_MAX - DB_MIN));
-    } else {
-        int delta = (rand() % (2 * FLUCTUATION + 1)) - FLUCTUATION;
-        raw = *prev_db + (float)delta;
-    }
-
-    if (raw < DB_MIN) raw = DB_MIN;
-    if (raw > DB_MAX) raw = DB_MAX;
-
-    *prev_db = EMA_ALPHA * raw + (1.0f - EMA_ALPHA) * (*prev_db);
-    return *prev_db;
-}
-
 void *audio_thread_func(void *arg)
 {
     SharedData *shared = (SharedData *)arg;
-    float prev_db = 0.0f;
+    SimState sim;
+
+    sim_init(&sim, (uint32_t)time(NULL));
 
     while (1) {
-        float db = simulate_db(&prev_db);
+        float db = sim_next(&sim);
 
         pthread_mutex_lock(&shared->lock);
 

@@ -31,7 +31,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
-#include <time.h>
 #include <pthread.h>
 
 #include "shared.h"
@@ -189,8 +188,6 @@ static void print_dashboard(float db, float score, float time_left, int elapsed)
 int main(void)
 {
     pthread_t audio_tid, proc_tid;
-
-    srand((unsigned)time(NULL));
 
     /* ── Initialize shared data ──────────────────────────────────── */
     memset(&shared, 0, sizeof(shared));

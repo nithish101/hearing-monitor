@@ -4,6 +4,7 @@
 #  Usage:
 #    make            Build in simulation mode (macOS / Linux desktop)
 #    make pi         Build for Raspberry Pi with ALSA + GPIO
+#    make test       Build and run the tests with AddressSanitizer and UBSan
 #    make clean      Remove build artifacts
 #    make run        Build (simulation) and run
 # ──────────────────────────────────────────────────────────────────────
@@ -13,34 +14,62 @@ CFLAGS   = -Wall -Wextra -Wpedantic -std=c11 -O2
 # Strict -std=c11 hides POSIX names (sigaction, nanosleep) on glibc, so
 # ask for POSIX.1-2008 explicitly.  macOS shows them either way.
 CPPFLAGS = -D_POSIX_C_SOURCE=200809L
-LDFLAGS  = -lpthread
+LDLIBS   = -lpthread
 
 TARGET   = hearing_monitor
-SRCS     = main.c audio.c processing.c gpio.c
+SRCS     = main.c audio.c processing.c gpio.c sim.c
 OBJS     = $(SRCS:.c=.o)
+HEADERS  = shared.h audio.h processing.h gpio.h sim.h
 
 # ── Default target (simulation mode) ───────────────────────────────
 
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-%.o: %.c shared.h audio.h processing.h gpio.h
+%.o: %.c $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # ── Raspberry Pi target ───────────────────────────────────────────
 
-pi: CFLAGS  += -DRASPBERRY_PI
-pi: LDFLAGS += -lasound -lpigpio -lm
+pi: CFLAGS += -DRASPBERRY_PI
+pi: LDLIBS += -lasound -lpigpio -lm
 pi: clean $(TARGET)
+
+# ── Tests ─────────────────────────────────────────────────────────
+#
+# Each tests/test_<name>.c is its own program, built together with the
+# sources it lists below and run in turn.  SANITIZE picks the sanitizers,
+# for example SANITIZE=thread; set it empty to build without them.
+
+SANITIZE    = address,undefined
+TEST_CFLAGS = -Wall -Wextra -Wpedantic -std=c11 -O1 -g -fno-omit-frame-pointer
+ifneq ($(strip $(SANITIZE)),)
+TEST_CFLAGS += -fsanitize=$(SANITIZE) -fno-sanitize-recover=all
+endif
+TEST_DIR    = tests/bin
+TESTS       = $(TEST_DIR)/test_sim
+
+$(TEST_DIR)/test_sim: tests/test_sim.c sim.c sim.h tests/check.h
+
+$(TEST_DIR)/%:
+	@mkdir -p $(TEST_DIR)
+	$(CC) $(CPPFLAGS) $(TEST_CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS) -lm
+
+# Rebuild every time so a change of SANITIZE always takes effect.
+test: clean-tests $(TESTS)
+	@for t in $(TESTS); do ./$$t || exit 1; done
+
+clean-tests:
+	rm -rf $(TEST_DIR)
 
 # ── Convenience targets ───────────────────────────────────────────
 
 run: $(TARGET)
 	./$(TARGET)
 
-clean:
+clean: clean-tests
 	rm -f $(OBJS) $(TARGET)
 
-.PHONY: all clean run pi
+.PHONY: all clean clean-tests run pi test
