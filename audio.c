@@ -52,6 +52,21 @@
 #define DB_FLOOR  30.0f
 
 /*
+ * stop_with_error - stop every thread because capture cannot continue
+ *
+ * Without this, a failed microphone left the dashboard running forever
+ * at 0 dB, which looks exactly like a quiet room.
+ */
+static void stop_with_error(SharedData *shared)
+{
+    pthread_mutex_lock(&shared->lock);
+    shared->running = 0;
+    shared->failed  = 1;
+    pthread_cond_broadcast(&shared->changed);
+    pthread_mutex_unlock(&shared->lock);
+}
+
+/*
  * alsa_init - open and configure the ALSA capture device
  *
  * @param handle_out  Receives the opened PCM handle
@@ -130,10 +145,7 @@ void *audio_thread_func(void *arg)
 
     if (alsa_init(&handle) != 0) {
         fprintf(stderr, "audio: ALSA init failed, thread exiting\n");
-        pthread_mutex_lock(&shared->lock);
-        shared->running = 0;
-        pthread_cond_broadcast(&shared->changed);
-        pthread_mutex_unlock(&shared->lock);
+        stop_with_error(shared);
         return NULL;
     }
 
@@ -141,6 +153,7 @@ void *audio_thread_func(void *arg)
     if (!buffer) {
         fprintf(stderr, "audio: malloc failed\n");
         snd_pcm_close(handle);
+        stop_with_error(shared);
         return NULL;
     }
 
@@ -153,7 +166,11 @@ void *audio_thread_func(void *arg)
             continue;
         } else if (rc < 0) {
             fprintf(stderr, "audio: read error: %s\n", snd_strerror((int)rc));
+            stop_with_error(shared);
             break;
+        } else if (rc == 0) {
+            /* No frames yet; computing RMS over 0 samples would divide by 0 */
+            continue;
         }
 
         float db = compute_db(buffer, (int)rc);

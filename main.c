@@ -300,6 +300,8 @@ int main(void)
 
     pthread_join(audio_tid, NULL);
     pthread_join(proc_tid, NULL);
+    int failed = shared.failed;   /* workers have exited; no lock needed */
+
     pthread_cond_destroy(&shared.changed);
     pthread_mutex_destroy(&shared.lock);
 
@@ -309,5 +311,9 @@ int main(void)
     printf(DIM "  Final strain score: %.1f / 100\n" RESET, shared.score);
     printf(DIM "  Total monitoring time: %d seconds\n" RESET, elapsed);
 
+    if (failed) {
+        fprintf(stderr, "Audio capture stopped because of an error (see above).\n");
+        return 1;
+    }
     return 0;
 }

@@ -74,6 +74,9 @@
  *   updated   – flag: 1 when audio thread has written a new sample that
  *               the processing thread has not yet consumed
  *   running   – flag: 0 signals all threads to exit their loops
+ *   failed    – flag: 1 when a worker stopped because of an error (for
+ *               example the microphone could not be opened), so main
+ *               exits with a failure status
  *   lock      – mutex protecting every field above
  *   changed   – condition variable, broadcast whenever a new sample is
  *               written or running is cleared, so threads wait for work
@@ -86,6 +89,7 @@ typedef struct {
     float            time_left;
     int              updated;
     int              running;
+    int              failed;
     pthread_mutex_t  lock;
     pthread_cond_t   changed;
 } SharedData;
