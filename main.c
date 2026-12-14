@@ -80,15 +80,22 @@ static void ignore_signal(int sig)
 }
 
 /*
+ * A second stop signal ends the program at once, in case a shutdown ever
+ * hangs, but only once the first has had this long to work.  Signals
+ * sent together (systemd's SIGTERM then SIGHUP, or `kill` aimed at a
+ * whole process group) arrive within it and count as one request.
+ */
+#define FORCE_EXIT_AFTER_SECONDS  2.0
+
+/*
  * signal_thread_func - turn the first stop signal into shared_stop()
  *
- * A second stop signal ends the program at once, in case a shutdown ever
- * hangs.  Main wakes this thread with pthread_kill() when it is done.
+ * Main wakes this thread with pthread_kill() when it is done.
  */
 static void *signal_thread_func(void *arg)
 {
     (void)arg;
-    int stops = 0;
+    double first_stop = -1.0;   /* monotonic time of the first signal */
 
     while (1) {
         int sig;
@@ -101,10 +108,12 @@ static void *signal_thread_func(void *arg)
         if (done)
             return NULL;
 
-        if (stops++ == 0)
+        if (first_stop < 0.0) {
+            first_stop = monotonic_seconds();
             shared_stop(&shared, 0);
-        else
+        } else if (monotonic_seconds() - first_stop >= FORCE_EXIT_AFTER_SECONDS) {
             _exit(128 + sig);
+        }
     }
 }
 

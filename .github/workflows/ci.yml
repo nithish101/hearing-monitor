@@ -59,11 +59,14 @@ jobs:
 
       # The runner has no microphone, so the Pi build must report the
       # capture error and exit with status 1 instead of showing 0 dB.
+      # It must also stop at once, not after the display loop's next frame.
       - name: Missing microphone stops with an error
         run: |
           set +e
+          start=$(perl -MTime::HiRes=time -e 'printf "%d", time() * 1000')
           timeout -k 5 10 ./tests/bin/hearing_monitor_pi > run.log 2> err.log
           status=$?
+          ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time() * 1000') - start ))
           set -e
           cat err.log
           if [ "$status" -ne 1 ]; then
@@ -71,6 +74,11 @@ jobs:
             exit 1
           fi
           grep -q "Audio capture stopped because of an error" err.log
+          echo "stopped in ${ms} ms"
+          if [ "$ms" -gt 300 ]; then
+            echo "took ${ms} ms to stop, limit 300 ms"
+            exit 1
+          fi
 
       # A device that cannot give 16-bit mono must be refused, not read
       # into a buffer sized for it.
