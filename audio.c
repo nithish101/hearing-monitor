@@ -15,8 +15,10 @@
  * Concurrency notes:
  *   - Writes to shared->db and shared->updated are always done while
  *     holding the mutex lock.
- *   - The lock is held for the minimum time necessary (lock -> write -> unlock)
- *     to avoid blocking the consumer thread.
+ *   - The lock is held for the minimum time necessary (lock -> write ->
+ *     broadcast -> unlock) to avoid blocking the consumer thread.
+ *   - Between samples the thread waits on shared->changed with a timeout,
+ *     so a shutdown wakes it at once instead of after its sleep.
  */
 
 #include <stdio.h>
@@ -130,6 +132,7 @@ void *audio_thread_func(void *arg)
         fprintf(stderr, "audio: ALSA init failed, thread exiting\n");
         pthread_mutex_lock(&shared->lock);
         shared->running = 0;
+        pthread_cond_broadcast(&shared->changed);
         pthread_mutex_unlock(&shared->lock);
         return NULL;
     }
@@ -164,12 +167,14 @@ void *audio_thread_func(void *arg)
         }
 
         shared->db      = db;
-        shared->updated  = 1;
+        shared->updated = 1;
+        pthread_cond_broadcast(&shared->changed);
 
         pthread_mutex_unlock(&shared->lock);
         /* ── End critical section ─────────────────────────────────── */
 
-        sleep_us(SAMPLE_INTERVAL_US);
+        if (!wait_while_running(shared, SAMPLE_INTERVAL_US))
+            break;
     }
 
     free(buffer);
@@ -203,11 +208,13 @@ void *audio_thread_func(void *arg)
         }
 
         shared->db      = db;
-        shared->updated  = 1;
+        shared->updated = 1;
+        pthread_cond_broadcast(&shared->changed);
 
         pthread_mutex_unlock(&shared->lock);
 
-        sleep_us(SAMPLE_INTERVAL_US);
+        if (!wait_while_running(shared, SAMPLE_INTERVAL_US))
+            break;
     }
 
     return NULL;

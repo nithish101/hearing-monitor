@@ -100,6 +100,7 @@ static void stop_workers(void)
 {
     pthread_mutex_lock(&shared.lock);
     shared.running = 0;
+    pthread_cond_broadcast(&shared.changed);
     pthread_mutex_unlock(&shared.lock);
 }
 
@@ -225,6 +226,7 @@ int main(void)
     memset(&shared, 0, sizeof(shared));
     shared.running = 1;
     pthread_mutex_init(&shared.lock, NULL);
+    pthread_cond_init(&shared.changed, NULL);
 
     /* ── Initialize GPIO (no-op on non-Pi) ───────────────────────── */
     if (gpio_init() != 0) {
@@ -298,6 +300,7 @@ int main(void)
 
     pthread_join(audio_tid, NULL);
     pthread_join(proc_tid, NULL);
+    pthread_cond_destroy(&shared.changed);
     pthread_mutex_destroy(&shared.lock);
 
     gpio_shutdown();

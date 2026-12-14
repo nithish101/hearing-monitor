@@ -75,6 +75,9 @@
  *               the processing thread has not yet consumed
  *   running   – flag: 0 signals all threads to exit their loops
  *   lock      – mutex protecting every field above
+ *   changed   – condition variable, broadcast whenever a new sample is
+ *               written or running is cleared, so threads wait for work
+ *               instead of polling
  */
 typedef struct {
     float            db;
@@ -84,6 +87,7 @@ typedef struct {
     int              updated;
     int              running;
     pthread_mutex_t  lock;
+    pthread_cond_t   changed;
 } SharedData;
 
 /* ── Sleeping ───────────────────────────────────────────────────────── */
@@ -101,6 +105,37 @@ static inline void sleep_us(long us)
     ts.tv_sec  = us / 1000000L;
     ts.tv_nsec = (us % 1000000L) * 1000L;
     nanosleep(&ts, NULL);
+}
+
+/*
+ * wait_while_running - sleep for up to `us` microseconds, waking early
+ *                      if another thread clears shared->running
+ *
+ * Worker threads use this between samples instead of sleep_us(), so a
+ * shutdown request reaches them at once rather than after their sleep.
+ * The caller must not hold shared->lock.
+ *
+ * @return  The value of shared->running when the wait ends
+ */
+static inline int wait_while_running(SharedData *shared, long us)
+{
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec  += us / 1000000L;
+    deadline.tv_nsec += (us % 1000000L) * 1000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec  += 1;
+        deadline.tv_nsec -= 1000000000L;
+    }
+
+    pthread_mutex_lock(&shared->lock);
+    int rc = 0;
+    while (shared->running && rc == 0)
+        rc = pthread_cond_timedwait(&shared->changed, &shared->lock, &deadline);
+    int running = shared->running;
+    pthread_mutex_unlock(&shared->lock);
+
+    return running;
 }
 
 #endif /* SHARED_H */

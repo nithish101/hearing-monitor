@@ -19,15 +19,15 @@
  *
  * Behavior:
  *   1. Lock the mutex
- *   2. If updated flag is set:
+ *   2. Wait on shared->changed until updated is set or running is cleared
+ *   3. If running was cleared, unlock and return
+ *   4. Otherwise:
  *      a. Read db value
  *      b. Accumulate strain:  strain += db * dt
  *      c. Normalize score:    score = (strain / threshold) * 100, capped at 100
  *      d. Estimate time left: time_left = (threshold - strain) / db
  *      e. Clear updated flag
- *   3. Unlock the mutex
- *   4. Sleep briefly
- *   5. Repeat until shared->running == 0
+ *   5. Repeat from step 2
  */
 void *processing_thread_func(void *arg);
 
