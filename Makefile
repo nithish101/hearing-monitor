@@ -17,9 +17,9 @@ CPPFLAGS = -D_POSIX_C_SOURCE=200809L
 LDLIBS   = -lpthread -lm
 
 TARGET   = hearing_monitor
-SRCS     = main.c audio.c processing.c gpio.c sim.c dose.c
+SRCS     = main.c audio.c processing.c gpio.c sim.c dose.c display.c
 OBJS     = $(SRCS:.c=.o)
-HEADERS  = shared.h audio.h processing.h gpio.h sim.h dose.h
+HEADERS  = shared.h audio.h processing.h gpio.h sim.h dose.h display.h
 
 # ── Default target (simulation mode) ───────────────────────────────
 
@@ -49,10 +49,11 @@ ifneq ($(strip $(SANITIZE)),)
 TEST_CFLAGS += -fsanitize=$(SANITIZE) -fno-sanitize-recover=all
 endif
 TEST_DIR    = tests/bin
-TESTS       = $(TEST_DIR)/test_sim $(TEST_DIR)/test_dose
+TESTS       = $(TEST_DIR)/test_sim $(TEST_DIR)/test_dose $(TEST_DIR)/test_display
 
 $(TEST_DIR)/test_sim: tests/test_sim.c sim.c sim.h tests/check.h
 $(TEST_DIR)/test_dose: tests/test_dose.c dose.c dose.h tests/check.h
+$(TEST_DIR)/test_display: tests/test_display.c display.c dose.c display.h dose.h shared.h tests/check.h
 
 $(TEST_DIR)/%:
 	@mkdir -p $(TEST_DIR)

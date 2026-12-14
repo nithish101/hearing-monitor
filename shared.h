@@ -61,6 +61,7 @@
  *
  * Fields:
  *   db          – latest decibel reading produced by the audio thread
+ *   readings    – number of readings written so far (0 = none yet)
  *   sample_time – when that reading was taken (monotonic_seconds())
  *   dose        – noise dose so far, as a percentage of the daily limit;
  *                 updated by the processing thread and not capped at 100
@@ -79,6 +80,7 @@
  */
 typedef struct {
     float            db;
+    unsigned long    readings;
     double           sample_time;
     double           dose;
     double           time_left;

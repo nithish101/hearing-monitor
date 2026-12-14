@@ -190,6 +190,7 @@ void *audio_thread_func(void *arg)
 
         shared->db          = db;
         shared->sample_time = monotonic_seconds();
+        shared->readings++;
         shared->updated     = 1;
         pthread_cond_broadcast(&shared->changed);
 
@@ -232,6 +233,7 @@ void *audio_thread_func(void *arg)
 
         shared->db          = db;
         shared->sample_time = monotonic_seconds();
+        shared->readings++;
         shared->updated     = 1;
         pthread_cond_broadcast(&shared->changed);
 
