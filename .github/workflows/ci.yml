@@ -102,7 +102,7 @@ jobs:
 
   macos:
     name: Build and test (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -114,3 +114,8 @@ jobs:
 
       - name: Tests with AddressSanitizer and UBSan
         run: make test
+
+      # macOS waits with its own relative timed wait, so check signals
+      # stop the program there too.
+      - name: Simulation stops cleanly on SIGINT, SIGTERM and SIGHUP
+        run: make smoke
