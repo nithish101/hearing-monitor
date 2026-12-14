@@ -60,20 +60,20 @@ void gpio_shutdown(void)
     }
 }
 
-void gpio_update(float score)
+void gpio_update(float dose_percent)
 {
     if (!gpio_ready) return;
 
     all_off();
 
-    if (score >= 100.0f) {
+    if (dose_percent >= 100.0f) {
         /* Threshold reached: red LED + buzzer */
         gpioWrite(GPIO_LED_RED, 1);
         gpioWrite(GPIO_BUZZER,  1);
-    } else if (score >= ALERT_DANGER) {
+    } else if (dose_percent >= ALERT_DANGER) {
         /* Danger zone: red LED only */
         gpioWrite(GPIO_LED_RED, 1);
-    } else if (score >= ALERT_WARNING) {
+    } else if (dose_percent >= ALERT_WARNING) {
         /* Warning: yellow LED */
         gpioWrite(GPIO_LED_YELLOW, 1);
     } else {
@@ -88,6 +88,6 @@ void gpio_update(float score)
 
 int  gpio_init(void)           { return 0; }
 void gpio_shutdown(void)       { }
-void gpio_update(float score)  { (void)score; }
+void gpio_update(float dose_percent)  { (void)dose_percent; }
 
 #endif /* RASPBERRY_PI */

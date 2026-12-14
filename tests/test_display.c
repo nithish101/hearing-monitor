@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../display.h"
+#include "../dose.h"
 #include "check.h"
 
 /* Render a view and return its text without ANSI escape sequences */
@@ -71,8 +72,15 @@ static void test_format_dose(void)
     format_dose(0.0, buf, sizeof(buf));     CHECK(strcmp(buf, "0.00%") == 0);
     format_dose(0.042, buf, sizeof(buf));   CHECK(strcmp(buf, "0.04%") == 0);
     format_dose(9.99, buf, sizeof(buf));    CHECK(strcmp(buf, "9.99%") == 0);
-    format_dose(57.25, buf, sizeof(buf));   CHECK(strcmp(buf, "57.2%") == 0 || strcmp(buf, "57.3%") == 0);
+    format_dose(12.34, buf, sizeof(buf));   CHECK(strcmp(buf, "12.3%") == 0);
+    format_dose(57.25, buf, sizeof(buf));   CHECK(strcmp(buf, "57.2%") == 0);
     format_dose(143.0, buf, sizeof(buf));   CHECK(strcmp(buf, "143.0%") == 0);
+
+    /* Rounded down, so the limit is never shown before it is reached */
+    format_dose(9.999, buf, sizeof(buf));   CHECK(strcmp(buf, "9.99%") == 0);
+    format_dose(99.95, buf, sizeof(buf));   CHECK(strcmp(buf, "99.9%") == 0);
+    format_dose(99.999, buf, sizeof(buf));  CHECK(strcmp(buf, "99.9%") == 0);
+    format_dose(100.0, buf, sizeof(buf));   CHECK(strcmp(buf, "100.0%") == 0);
 }
 
 static void test_dashboard_shows_reading(void)
@@ -84,10 +92,11 @@ static void test_dashboard_shows_reading(void)
     CHECK(strstr(text, "Simulation") != NULL);
     CHECK(strstr(text, "91.0") != NULL);
     CHECK(strstr(text, "LOUD") != NULL);
-    CHECK(strstr(text, "12.3% of daily limit") != NULL);
+    CHECK(strstr(text, "Daily dose:") != NULL);
+    CHECK(strstr(text, "12.3%") != NULL);
     CHECK(strstr(text, "2h 0m 0s  at this level") != NULL);
     CHECK(strstr(text, "Elapsed:     2m 5s") != NULL);
-    CHECK(strstr(text, "SAFE") != NULL);
+    CHECK(strstr(text, "OK — LOW EXPOSURE SO FAR") != NULL);
 }
 
 static void test_dashboard_before_first_reading(void)
@@ -102,6 +111,8 @@ static void test_dashboard_before_first_reading(void)
     CHECK(strstr(text, "waiting for the first reading") != NULL);
     CHECK(strstr(text, "0.0 dB") == NULL);       /* no fake silent reading */
     CHECK(strstr(text, "Time Left:   --") != NULL);
+    CHECK(strstr(text, "WAITING FOR THE FIRST READING") != NULL);
+    CHECK(strstr(text, "OK") == NULL);           /* nothing measured yet */
 }
 
 static void test_dashboard_quiet_level(void)
@@ -133,8 +144,88 @@ static void test_dashboard_alert_levels(void)
     view.time_left = 0.0;
     render(&view, text, sizeof(text));
     CHECK(strstr(text, "DAILY LIMIT REACHED") != NULL);
-    CHECK(strstr(text, "140.0% of daily limit") != NULL);
+    CHECK(strstr(text, "140.0%") != NULL);
+    CHECK(strstr(text, "limit reached") != NULL);
     CHECK(strstr(text, "at this level") == NULL);   /* nothing left to count down */
+}
+
+/* A very loud room is flagged at once, before the dose has built up */
+static void test_loud_level_with_low_dose(void)
+{
+    char text[8192];
+    DashboardView view = sample_view();
+    view.db = 105.0f;
+    view.dose = 1.0;
+    view.time_left = dose_seconds_left(1.0, 105.0);
+    render(&view, text, sizeof(text));
+
+    CHECK(strstr(text, "VERY LOUD") != NULL);
+    CHECK(strstr(text, "LOUD — LIMIT IN 4m") != NULL);
+    CHECK(strstr(text, "OK — LOW EXPOSURE") == NULL);
+}
+
+/* Levels that count toward the dose read as loud, even below 85 dB */
+static void test_counted_level_reads_loud(void)
+{
+    char text[8192];
+    DashboardView view = sample_view();
+    view.db = 82.0f;
+    view.time_left = 10.0 * 3600.0;
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "🟡 LOUD") != NULL);
+    CHECK(strstr(text, "MODERATE") == NULL);
+}
+
+/* Count terminal columns: one per character, two for the headphone emoji */
+static size_t columns(const char *line, size_t len)
+{
+    size_t cols = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)line[i];
+        if ((c & 0xC0) == 0x80)
+            continue;                   /* UTF-8 continuation byte */
+        cols += (c >= 0xF0) ? 2 : 1;    /* 4-byte sequences are emoji */
+    }
+    return cols;
+}
+
+/* The box edges line up, and the dose line stays inside the box */
+static void test_layout_fits_the_box(void)
+{
+    char text[8192];
+    DashboardView view = sample_view();
+    view.dose = 143.0;
+    render(&view, text, sizeof(text));
+
+    size_t border = 0, title = 0, dose = 0;
+    for (char *line = text; *line; ) {
+        char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) : strlen(line);
+        if (strstr(line, "╔") && strstr(line, "╔") < line + len)
+            border = columns(line, len);
+        else if (strstr(line, "HEARING STRAIN") && strstr(line, "HEARING STRAIN") < line + len)
+            title = columns(line, len);
+        else if (strstr(line, "Daily dose:") && strstr(line, "Daily dose:") < line + len)
+            dose = columns(line, len);
+        if (!end) break;
+        line = end + 1;
+    }
+    CHECK(border > 0);
+    CHECK(title == border);
+    CHECK(dose > 0 && dose <= border);
+}
+
+/* A hardware warning stays on screen after the screen is cleared */
+static void test_notice_stays_visible(void)
+{
+    char text[8192];
+    DashboardView view = sample_view();
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "GPIO") == NULL);
+
+    view.notice = "GPIO init failed: LEDs and buzzer are off";
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "GPIO init failed: LEDs and buzzer are off") != NULL);
 }
 
 static void test_microphone_mode(void)
@@ -172,5 +263,9 @@ int main(void)
     test_dashboard_alert_levels();
     test_microphone_mode();
     test_stale_reading();
+    test_loud_level_with_low_dose();
+    test_counted_level_reads_loud();
+    test_layout_fits_the_box();
+    test_notice_stays_visible();
     return check_report("test_display");
 }

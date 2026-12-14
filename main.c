@@ -99,7 +99,13 @@ int main(void)
     }
 
     /* ── Initialize GPIO (no-op on non-Pi) ───────────────────────── */
+    /*
+     * The dashboard clears the screen every second, so a warning printed
+     * here would vanish; it is kept on the dashboard instead.
+     */
+    const char *notice = NULL;
     if (gpio_init() != 0) {
+        notice = "GPIO init failed: LEDs and buzzer are off";
         fprintf(stderr, "warning: GPIO init failed, continuing without hardware indicators\n");
     }
 
@@ -149,6 +155,7 @@ int main(void)
 #else
     view.simulated = 1;
 #endif
+    view.notice = notice;
 
     while (1) {
         if (stop_requested) {

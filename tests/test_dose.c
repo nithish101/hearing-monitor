@@ -76,6 +76,7 @@ static void test_seconds_left(void)
     CHECK_NEAR(dose_seconds_left(50.0, 100.0), 7.5 * 60.0, 1e-6);
     CHECK_NEAR(dose_seconds_left(100.0, 100.0), 0.0, 0.0);
     CHECK_NEAR(dose_seconds_left(130.0, 70.0), 0.0, 0.0);
+    CHECK_NEAR(dose_seconds_left(100.0, 70.0), 0.0, 0.0);   /* exactly at the limit, quiet room */
 }
 
 /* Spending the predicted time at that level lands exactly on 100% */

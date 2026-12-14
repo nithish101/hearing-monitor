@@ -9,6 +9,7 @@
 #ifndef GPIO_H
 #define GPIO_H
 
+#include "dose.h"
 #include "shared.h"
 
 /*
@@ -36,10 +37,10 @@ void gpio_shutdown(void);
  *   [ 0, 60)  → green LED on, others off
  *   [60, 80)  → yellow LED on, others off
  *   [80,100)  → red LED on, others off
- *   [100]     → red LED on + buzzer pulsing
+ *   [100]     → red LED on + buzzer on
  *
- * @param score  Current noise dose in percent, capped at 100
+ * @param dose_percent  Current noise dose in percent, capped at 100
  */
-void gpio_update(float score);
+void gpio_update(float dose_percent);
 
 #endif /* GPIO_H */

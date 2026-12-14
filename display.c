@@ -11,7 +11,6 @@
 
 #include "display.h"
 #include "dose.h"
-#include "shared.h"
 
 /* ── ANSI Color Codes ───────────────────────────────────────────────── */
 
@@ -53,12 +52,21 @@ void format_duration(double seconds, char *buf, size_t bufsize)
         snprintf(buf, bufsize, "%lds", sec);
 }
 
+/*
+ * The dose is rounded down, never up, so the dashboard does not show
+ * "100.0%" while the limit has not actually been reached.  The tiny
+ * epsilon keeps values like 12.34, stored as 12.3399999…, at 12.34.
+ */
 void format_dose(double dose, char *buf, size_t bufsize)
 {
+    if (!(dose >= 0.0)) {
+        snprintf(buf, bufsize, "--");
+        return;
+    }
     if (dose < 10.0)
-        snprintf(buf, bufsize, "%.2f%%", dose);
+        snprintf(buf, bufsize, "%.2f%%", floor(dose * 100.0 + 1e-6) / 100.0);
     else
-        snprintf(buf, bufsize, "%.1f%%", dose);
+        snprintf(buf, bufsize, "%.1f%%", floor(dose * 10.0 + 1e-6) / 10.0);
 }
 
 /* ── Colors and Bar ─────────────────────────────────────────────────── */
@@ -70,10 +78,19 @@ static const char *dose_color(double dose)
     return GREEN;
 }
 
+/* Levels that add to the dose are at least yellow */
 static const char *db_color(float db)
 {
     if (db >= 95.0f) return RED;
-    if (db >= DOSE_CRITERION_DB) return YELLOW;
+    if (db >= DOSE_THRESHOLD_DB) return YELLOW;
+    return GREEN;
+}
+
+/* Less than an hour to the limit is red, less than four is yellow */
+static const char *time_left_color(double seconds)
+{
+    if (seconds < ALERT_TIME_LEFT_SECONDS) return RED;
+    if (seconds < 4.0 * 3600.0)            return YELLOW;
     return GREEN;
 }
 
@@ -101,12 +118,12 @@ void display_dashboard(FILE *out, const DashboardView *view)
     format_duration(view->time_left, time_buf, sizeof(time_buf));
     format_duration(view->elapsed, elapsed_buf, sizeof(elapsed_buf));
 
-    const char *color = dose_color(view->dose);
-
     fputs("\033[H\033[2J", out);
 
+    /* The headphone emoji is two columns wide, so the title row has one
+     * space fewer than its width in characters suggests. */
     fputs(BOLD CYAN "  ╔══════════════════════════════════════════════════╗\n", out);
-    fputs("  ║          🎧  HEARING STRAIN MONITOR             ║\n", out);
+    fputs("  ║          🎧  HEARING STRAIN MONITOR              ║\n", out);
     fputs("  ╠══════════════════════════════════════════════════╣" RESET "\n", out);
 
     /* Input mode indicator */
@@ -119,10 +136,10 @@ void display_dashboard(FILE *out, const DashboardView *view)
     if (!view->has_reading) {
         fputs("  ║  " DIM "dB Level:" RESET "    " DIM "waiting for the first reading…" RESET "\n", out);
     } else {
-        fprintf(out, "  ║  " DIM "dB Level:" RESET "    %s%-6.1f dB" RESET,
+        fprintf(out, "  ║  " DIM "dB Level:" RESET "    %s%5.1f dB" RESET,
                 db_color(view->db), view->db);
         if (view->db >= 95.0f)                   fputs("   " RED "🔴 VERY LOUD" RESET, out);
-        else if (view->db >= DOSE_CRITERION_DB)  fputs("   " YELLOW "🟡 LOUD" RESET, out);
+        else if (view->db >= DOSE_THRESHOLD_DB)  fputs("   " YELLOW "🟡 LOUD" RESET, out);
         else if (view->db >= 70.0f)              fputs("   " GREEN "🟢 MODERATE" RESET, out);
         else                                     fputs("   " DIM "🔵 QUIET" RESET, out);
         if (view->reading_age > DISPLAY_STALE_SECONDS) {
@@ -134,20 +151,22 @@ void display_dashboard(FILE *out, const DashboardView *view)
     }
 
     /* Dose bar: share of the day's NIOSH allowance used so far */
-    fputs("  ║  " DIM "Noise dose:" RESET "  ", out);
+    fputs("  ║  " DIM "Daily dose:" RESET "  ", out);
     render_bar(out, view->dose);
-    fprintf(out, "  %s%s" RESET DIM " of daily limit" RESET "\n", color, dose_buf);
+    fprintf(out, "  %s%s" RESET "\n", dose_color(view->dose), dose_buf);
 
     /* Time until the dose reaches 100% at the current level */
     fputs("  ║  " DIM "Time Left:" RESET "   ", out);
     if (!view->has_reading) {
         fputs(DIM "--" RESET, out);
+    } else if (isinf(view->time_left)) {
+        fprintf(out, GREEN "%s" RESET DIM "  (below %.0f dB, adds no dose)" RESET,
+                time_buf, DOSE_THRESHOLD_DB);
+    } else if (view->time_left <= 0.0) {
+        fputs(BOLD RED "limit reached" RESET, out);
     } else {
-        fprintf(out, "%s%s" RESET, color, time_buf);
-        if (isinf(view->time_left))
-            fprintf(out, DIM "  (below %.0f dB, adds no dose)" RESET, DOSE_THRESHOLD_DB);
-        else if (view->time_left > 0.0)
-            fputs(DIM "  at this level" RESET, out);
+        fprintf(out, "%s%s" RESET DIM "  at this level" RESET,
+                time_left_color(view->time_left), time_buf);
     }
     fputs("\n", out);
 
@@ -156,19 +175,29 @@ void display_dashboard(FILE *out, const DashboardView *view)
 
     fputs(BOLD CYAN "  ╠══════════════════════════════════════════════════╣" RESET "\n", out);
 
-    /* Status line with alert */
+    /*
+     * Status: the dose so far sets the alert, but a level that would use
+     * up the rest of the day within the hour is flagged straight away.
+     */
     fputs("  ║  " DIM "Status:" RESET "  ", out);
-    if (view->dose >= 100.0)
+    if (!view->has_reading)
+        fputs(DIM "  ⏳  WAITING FOR THE FIRST READING  " RESET, out);
+    else if (view->dose >= 100.0)
         fputs(BOLD BG_RED WHITE "  🛑  DAILY LIMIT REACHED — TAKE A BREAK  " RESET, out);
     else if (view->dose >= ALERT_DANGER)
         fputs(BOLD RED "  ⛔  DANGER — HIGH EXPOSURE  " RESET, out);
     else if (view->dose >= ALERT_WARNING)
         fputs(BOLD YELLOW "  ⚠   WARNING — MODERATE EXPOSURE  " RESET, out);
+    else if (view->time_left < ALERT_TIME_LEFT_SECONDS)
+        fprintf(out, BOLD YELLOW "  ⚠   LOUD — LIMIT IN %s AT THIS LEVEL  " RESET, time_buf);
     else
-        fputs(BOLD GREEN "  ✅  SAFE — LOW EXPOSURE  " RESET, out);
+        fputs(BOLD GREEN "  ✅  OK — LOW EXPOSURE SO FAR  " RESET, out);
     fputs("\n", out);
 
     fputs(BOLD CYAN "  ╚══════════════════════════════════════════════════╝" RESET "\n", out);
+
+    if (view->notice)
+        fprintf(out, "\n" YELLOW "  ⚠  %s" RESET "\n", view->notice);
     fputs("\n" DIM "  Press Ctrl-C to stop monitoring." RESET "\n", out);
 
     fflush(out);

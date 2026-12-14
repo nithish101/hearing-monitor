@@ -30,6 +30,20 @@
 #define DOSE_THRESHOLD_DB       80.0     /* quieter levels add no dose      */
 
 /*
+ * Alerts compare the noise dose, as a percentage of the daily limit, with
+ * these levels.  100% means the limit has been reached.
+ */
+#define ALERT_WARNING   60.0f   /* dose ≥ 60% → yellow warning   */
+#define ALERT_DANGER    80.0f   /* dose ≥ 80% → red danger alert  */
+
+/*
+ * When the time left at the current level drops below this, the status
+ * warns even if the dose so far is low, so a very loud room is flagged
+ * straight away rather than once the dose catches up.
+ */
+#define ALERT_TIME_LEFT_SECONDS 3600.0
+
+/*
  * dose_allowed_seconds - how long a level can last before the dose
  *                        reaches 100%
  *

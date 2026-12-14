@@ -20,6 +20,7 @@ typedef struct {
     double time_left;     /* seconds to 100% at this level, or INFINITY  */
     double elapsed;       /* seconds since monitoring started            */
     double reading_age;   /* seconds since the reading shown was taken   */
+    const char *notice;   /* warning to keep on screen, or NULL          */
 } DashboardView;
 
 /*

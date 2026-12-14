@@ -27,15 +27,6 @@
  */
 #define DISPLAY_INTERVAL_US  1000000
 
-/* ── Alert Thresholds ───────────────────────────────────────────────── */
-
-/*
- * Alerts compare the noise dose, as a percentage of the daily limit (see
- * dose.h), with these levels.  100% means the limit has been reached.
- */
-#define ALERT_WARNING   60.0f   /* dose ≥ 60% → yellow warning   */
-#define ALERT_DANGER    80.0f   /* dose ≥ 80% → red danger alert  */
-
 /* ── GPIO Pin Assignments (BCM numbering) ───────────────────────────── */
 
 #ifdef RASPBERRY_PI
