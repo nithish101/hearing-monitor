@@ -6,10 +6,10 @@ Measures ambient sound in real time and tracks your **noise dose**: how much of 
 
 Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard, coordinated with a mutex and a condition variable.
 
-![Terminal dashboard in simulation mode: 94.8 dB marked LOUD, daily dose 0.93%, 49m 24s left at this level, status warning LOUD, limit in 49m 24s](docs/screenshots/terminal.png)
+![Terminal dashboard in simulation mode: 94.8 dB marked LOUD, daily dose 0.93%, 49m 25s left at this level, red status LOUD, limit in 49m 25s](docs/screenshots/terminal.png)
 
 <details>
-<summary>20 seconds of the live dashboard (simulation mode)</summary>
+<summary>The live dashboard, one frame per second (simulation mode)</summary>
 
 ![The dashboard waiting for its first reading, then updating once per second as the simulated level falls from about 99 dB to 90 dB and the time left grows](docs/screenshots/simulation.gif)
 
@@ -196,7 +196,7 @@ The LEDs follow the same rules as the dashboard's status line, so a Pi without a
 ├── shared.c          Thread start-up and shutdown, publishing readings, clock-safe waits
 ├── shared.h          Shared data, condition variable, constants, pin assignments
 ├── tests/            Unit and thread tests (test_*.c), smoke.sh, a check helper and a pigpio stand-in
-├── docs/            Dashboard screenshot and GIF, and the scripts that render them
+├── docs/             Dashboard screenshot and GIF, and the scripts that render them
 ├── .github/workflows/ci.yml
 ├── Makefile
 ├── LICENSE
