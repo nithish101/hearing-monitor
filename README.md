@@ -107,10 +107,13 @@ make pi
 ```bash
 make test                   # unit and thread tests with AddressSanitizer + UBSan
 make test SANITIZE=thread   # the same tests under ThreadSanitizer
+make smoke                  # start the program and stop it with SIGINT, SIGTERM and SIGHUP
 make pi-check               # build the Pi version without a Pi (needs libasound2-dev)
 ```
 
-The tests check the dose model against the published NIOSH table, the dashboard text for each alert level, the simulated levels, and the producer and consumer threads running together, including that Ctrl-C stops them at once. CI runs all of this with gcc and clang on every push and pull request, and also checks that the Pi build exits with an error when no microphone is present.
+The tests check the dose model against the published NIOSH table, the dashboard text and layout for each alert level, the simulated levels, the dB conversion, and the producer and consumer threads running together, including that a shutdown wakes them at once. `make smoke` checks that the real program stops cleanly within half a second on each stop signal.
+
+CI runs on every push and pull request: the build and tests with gcc and clang on Linux and with clang on macOS, the tests under ThreadSanitizer (gcc), the smoke test, and a Pi build that must exit with an error when no microphone is present and must run its capture loop against ALSA's silent `null` device.
 
 ## Running
 
@@ -126,7 +129,14 @@ The tests check the dose model against the published NIOSH table, the dashboard 
 sudo ./hearing_monitor
 ```
 
-Press `Ctrl-C` (or send `SIGTERM`) to stop. The program will turn off all LEDs, close the audio device, join threads, and print the final dose. If the microphone cannot be opened or stops working, the program says so and exits with status 1 rather than showing a silent 0 dB.
+Press `Ctrl-C` (or send `SIGTERM`, or close the terminal) to stop. The program will turn off all LEDs, close the audio device, join threads, and print the final dose. If the microphone cannot be opened or stops working, the program says so and exits with status 1 rather than showing a silent 0 dB.
+
+**Options** (environment variables):
+
+| Variable | Effect |
+|----------|--------|
+| `HEARING_MONITOR_DEVICE` | ALSA capture device on the Pi (default `plughw:0,0`) |
+| `HEARING_MONITOR_SEED` | Fixed seed for the simulation, so every run shows the same levels |
 
 ## How It Works
 
@@ -180,10 +190,13 @@ This is a hobby project, not a calibrated dosimeter. The MEMS microphone reading
 ├── sim.h
 ├── gpio.c            LED and buzzer control (pigpio on Pi, no-ops otherwise)
 ├── gpio.h
+├── shared.c          Thread start-up and shutdown, publishing readings, clock-safe waits
 ├── shared.h          Shared data, condition variable, constants, pin assignments
-├── tests/            Test programs, a tiny check helper and a pigpio stand-in for CI
+├── tests/            Unit and thread tests (test_*.c), smoke.sh, a check helper and a pigpio stand-in
+├── docs/screenshots/ Dashboard screenshot and GIF used in this README
 ├── .github/workflows/ci.yml
 ├── Makefile
+├── LICENSE
 └── README.md
 ```
 

@@ -232,7 +232,15 @@ void *audio_thread_func(void *arg)
     SharedData *shared = (SharedData *)arg;
     SimState sim;
 
-    sim_init(&sim, (uint32_t)time(NULL));
+    /*
+     * HEARING_MONITOR_SEED replays the same simulated levels on every
+     * run, which keeps screenshots and bug reports reproducible.
+     */
+    const char *seed_env = getenv("HEARING_MONITOR_SEED");
+    uint32_t seed = seed_env && *seed_env
+                  ? (uint32_t)strtoul(seed_env, NULL, 10)
+                  : (uint32_t)time(NULL);
+    sim_init(&sim, seed);
 
     while (1) {
         float db = sim_next(&sim);
