@@ -23,7 +23,8 @@
  *   2. Spawns the audio producer and processing consumer threads
  *   3. Runs a 1-second display loop that draws the dashboard (display.c)
  *      and drives GPIO indicators
- *   4. On SIGINT (Ctrl-C) or SIGTERM, signals threads to stop and joins them
+ *   4. On SIGINT (Ctrl-C), SIGTERM or SIGHUP, stops every thread and
+ *      joins them, from a dedicated signal thread
  */
 
 #include <stdio.h>
@@ -51,67 +52,93 @@ static SharedData shared;
 /* ── Signal Handling ────────────────────────────────────────────────── */
 
 /*
- * Set by the signal handler, read by the display loop.
+ * SIGINT (Ctrl-C), SIGTERM (`kill`, systemd) and SIGHUP (the terminal or
+ * SSH session closing) all stop the program cleanly: LEDs off, audio
+ * device closed, threads joined.
  *
- * A signal handler may only call async-signal-safe functions, and
- * pthread_mutex_lock is not one of them: if the signal arrived while the
- * main thread held shared.lock, locking it again inside the handler
- * would deadlock.  So the handler only sets this flag, and the display
- * loop turns it into shared.running = 0 under the mutex.
+ * They are blocked in every thread and collected by one thread with
+ * sigwait(), so no code runs inside a signal handler: the signal thread
+ * is ordinary code and can call shared_stop(), which wakes every thread
+ * waiting on shared.changed at once.  The display loop then needs no
+ * polling to notice a signal, and a worker that fails ends the program
+ * just as fast.
  */
-static volatile sig_atomic_t stop_requested = 0;
+static sigset_t stop_signals;
+
+/* Set under shared.lock when main no longer needs the signal thread */
+static int signal_thread_done = 0;
 
 /*
- * handle_stop_signal - record SIGINT, SIGTERM or SIGHUP
+ * A handler that does nothing.  The signals are blocked, so it never
+ * runs, but installing it means a signal that the shell set to "ignore"
+ * (as it does for a background job's SIGINT) is still delivered.
  */
-static void handle_stop_signal(int sig)
+static void ignore_signal(int sig)
 {
     (void)sig;
-    stop_requested = 1;
 }
 
 /*
- * install_signal_handlers - route the stop signals to handle_stop_signal
+ * signal_thread_func - turn the first stop signal into shared_stop()
  *
- * SIGTERM is what `kill` and systemd send, and SIGHUP arrives when the
- * terminal or SSH session closes, so either shuts down as cleanly as
- * Ctrl-C does (LEDs off, audio device closed).
- *
- * SA_RESETHAND puts the default action back after the first signal, so
- * if shutdown ever hangs, a second Ctrl-C still ends the program.
+ * A second stop signal ends the program at once, in case a shutdown ever
+ * hangs.  Main wakes this thread with pthread_kill() when it is done.
  */
-static void install_signal_handlers(void)
+static void *signal_thread_func(void *arg)
+{
+    (void)arg;
+    int stops = 0;
+
+    while (1) {
+        int sig;
+        if (sigwait(&stop_signals, &sig) != 0)
+            continue;
+
+        pthread_mutex_lock(&shared.lock);
+        int done = signal_thread_done;
+        pthread_mutex_unlock(&shared.lock);
+        if (done)
+            return NULL;
+
+        if (stops++ == 0)
+            shared_stop(&shared, 0);
+        else
+            _exit(128 + sig);
+    }
+}
+
+/*
+ * block_stop_signals - block the stop signals in this thread and in every
+ *                      thread created after it
+ */
+static void block_stop_signals(void)
 {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = handle_stop_signal;
-    sa.sa_flags   = SA_RESETHAND;
+    sa.sa_handler = ignore_signal;
     sigemptyset(&sa.sa_mask);
+
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGTERM);
+    sigaddset(&stop_signals, SIGHUP);
+
     sigaction(SIGINT,  &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGHUP,  &sa, NULL);
+    pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
 }
 
 /*
- * wait_for_next_frame - sleep until the next refresh, or until a stop
- *                       signal arrives
- *
- * The flag is checked between short naps rather than relying on the
- * signal interrupting one long sleep: a signal that lands just before
- * the sleep starts would otherwise be noticed only a second later.
+ * stop_signal_thread - wake the signal thread and wait for it to exit
  */
-static void wait_for_next_frame(void)
+static void stop_signal_thread(pthread_t tid)
 {
-    const long slice_us = 50000;                     /* 50 ms */
-    double until = monotonic_seconds() + DISPLAY_INTERVAL_US / 1e6;
-
-    while (!stop_requested) {
-        double remaining = until - monotonic_seconds();
-        if (remaining <= 0.0)
-            break;
-        long us = (long)(remaining * 1e6);
-        sleep_us(us < slice_us ? us : slice_us);
-    }
+    pthread_mutex_lock(&shared.lock);
+    signal_thread_done = 1;
+    pthread_mutex_unlock(&shared.lock);
+    pthread_kill(tid, SIGHUP);
+    pthread_join(tid, NULL);
 }
 
 /* ── Main ───────────────────────────────────────────────────────────── */
@@ -137,25 +164,22 @@ int main(void)
         fprintf(stderr, "warning: GPIO init failed, continuing without hardware indicators\n");
     }
 
-    /* ── Install signal handlers for graceful shutdown ────────────── */
-    install_signal_handlers();
-
+    /* ── Signals, then worker threads ─────────────────────────────── */
     /*
-     * Block the stop signals while the workers are created, so they
-     * inherit a mask that keeps them from receiving any of them.  The
-     * main thread then always gets the signal and notices it within one
-     * nap of the display loop.
+     * Blocked before any thread starts, so every thread inherits the
+     * mask and only the signal thread ever takes a stop signal.
      */
-    sigset_t stop_signals, old_mask;
-    sigemptyset(&stop_signals);
-    sigaddset(&stop_signals, SIGINT);
-    sigaddset(&stop_signals, SIGTERM);
-    sigaddset(&stop_signals, SIGHUP);
-    pthread_sigmask(SIG_BLOCK, &stop_signals, &old_mask);
+    block_stop_signals();
 
-    /* ── Spawn worker threads ────────────────────────────────────── */
+    pthread_t signal_tid;
+    if (pthread_create(&signal_tid, NULL, signal_thread_func, NULL) != 0) {
+        perror("pthread_create(signals)");
+        gpio_shutdown();
+        return 1;
+    }
     if (pthread_create(&audio_tid, NULL, audio_thread_func, &shared) != 0) {
         perror("pthread_create(audio)");
+        stop_signal_thread(signal_tid);
         gpio_shutdown();
         return 1;
     }
@@ -163,11 +187,10 @@ int main(void)
         perror("pthread_create(processing)");
         shared_stop(&shared, 0);
         pthread_join(audio_tid, NULL);
+        stop_signal_thread(signal_tid);
         gpio_shutdown();
         return 1;
     }
-
-    pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
 
     fputs(HIDE_CURSOR, stdout);
 
@@ -186,12 +209,11 @@ int main(void)
 #endif
     view.notice = notice;
 
+    /*
+     * Waiting on shared.changed between frames means a stop signal or a
+     * failing worker ends the loop at once, with one wakeup per frame.
+     */
     while (1) {
-        if (stop_requested) {
-            shared_stop(&shared, 0);
-            break;
-        }
-
         pthread_mutex_lock(&shared.lock);
         int running = shared.running;
         pthread_mutex_unlock(&shared.lock);
@@ -213,7 +235,8 @@ int main(void)
         /* ── Drive GPIO indicators ───────────────────────────────── */
         gpio_update(view.has_reading, view.dose, view.time_left);
 
-        wait_for_next_frame();
+        if (!wait_while_running(&shared, DISPLAY_INTERVAL_US))
+            break;
     }
 
     double elapsed = monotonic_seconds() - started;
@@ -223,6 +246,7 @@ int main(void)
 
     pthread_join(audio_tid, NULL);
     pthread_join(proc_tid, NULL);
+    stop_signal_thread(signal_tid);
 
     /* Both workers have exited, so these reads need no lock */
     int    failed     = shared.failed;

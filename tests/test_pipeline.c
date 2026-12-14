@@ -20,6 +20,14 @@ static void shared_setup(SharedData *shared)
     CHECK(shared_init(shared) == 0);
 }
 
+/* CPU time used by the calling thread, in seconds */
+static double thread_cpu_seconds(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
 /* Act as the producer: write one reading and wait until it is consumed */
 static int produce(SharedData *shared, double db, double when)
 {
@@ -208,9 +216,21 @@ static void test_wait_while_running_times_out(void)
     shared_setup(&shared);
 
     double before = monotonic_seconds();
-    CHECK(wait_while_running(&shared, 50000) == 1);
+    double cpu_before = thread_cpu_seconds();
+    CHECK(wait_while_running(&shared, 200000) == 1);
+    double cpu = thread_cpu_seconds() - cpu_before;
     double waited = monotonic_seconds() - before;
-    CHECK(waited >= 0.045 && waited < 0.5);
+    CHECK(waited >= 0.19 && waited < 1.0);
+
+    /*
+     * The wait must sleep, not spin.  If the condition variable ran on a
+     * different clock from the deadline (the bug shared_init's
+     * pthread_condattr_setclock prevents), each timed wait would return
+     * at once and this loop would burn the whole 200 ms of CPU.
+     */
+    CHECK(cpu < 0.02);
+    if (cpu >= 0.02)
+        fprintf(stderr, "  wait_while_running used %.3f s of CPU in %.3f s\n", cpu, waited);
 
     shared_destroy(&shared);
 }

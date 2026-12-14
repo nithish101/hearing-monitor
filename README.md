@@ -146,7 +146,7 @@ Three threads run concurrently:
 2. **Processing thread** (consumer) — sleeps on the condition variable until a new sample arrives, adds the dose for the time since the previous reading, and estimates the time left until 100%.
 3. **Main thread** — refreshes a terminal dashboard every second and drives the GPIO indicators (green/yellow/red LED, buzzer at the limit).
 
-All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and a shutdown broadcasts on the same condition variable, so every thread stops within milliseconds of Ctrl-C. The signal handler itself only sets a `sig_atomic_t` flag, because locking a mutex inside a signal handler can deadlock.
+All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and a shutdown broadcasts on the same condition variable, so every thread stops within milliseconds of Ctrl-C. Stop signals are blocked in every thread and collected by a small fourth thread with `sigwait`, so no code runs inside a signal handler (locking a mutex there can deadlock); that thread starts the same shutdown a failing worker does. Timed waits use the monotonic clock, so changing the system time cannot stall or spin them.
 
 ### The noise-dose model
 
