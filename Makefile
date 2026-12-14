@@ -6,6 +6,8 @@
 #    make pi         Build for Raspberry Pi with ALSA + GPIO
 #    make test       Build and run the tests with AddressSanitizer and UBSan
 #                    (make test SANITIZE=thread runs them under TSan)
+#    make smoke      Start the program and stop it with each stop signal
+#    make pi-check   Build the Pi version without a Pi (needs libasound2-dev)
 #    make clean      Remove build artifacts
 #    make run        Build (simulation) and run
 # ──────────────────────────────────────────────────────────────────────
@@ -39,9 +41,13 @@ $(TARGET): $(OBJS)
 
 # ── Raspberry Pi target ───────────────────────────────────────────
 
-pi: CFLAGS += -DRASPBERRY_PI
-pi: LDLIBS += -lasound -lpigpio
-pi: clean $(TARGET)
+# The clean runs to completion before the Pi build starts, also under
+# make -j, because the two steps are separate make runs.  (As a
+# prerequisite, clean would delete objects while they were compiling.)
+pi:
+	@$(MAKE) --no-print-directory clean
+	@$(MAKE) --no-print-directory $(TARGET) CPPFLAGS="$(CPPFLAGS) -DRASPBERRY_PI" \
+		LDLIBS="$(LDLIBS) -lasound -lpigpio"
 
 # ── Tests ─────────────────────────────────────────────────────────
 #
