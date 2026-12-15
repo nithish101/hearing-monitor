@@ -63,11 +63,6 @@ float audio_level_db(double mean_square)
 
 #ifdef RASPBERRY_PI
 
-void audio_set_simulation_seed(uint32_t seed)
-{
-    (void)seed;
-}
-
 /*
  * capture_device - the ALSA device to open
  *

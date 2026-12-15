@@ -40,9 +40,12 @@ float audio_level_db(double mean_square);
  *
  * main() parses HEARING_MONITOR_SEED once and passes the result here
  * before starting the audio thread.  0, the default, seeds from the
- * clock, so each run differs.  Has no effect in the Pi build.
+ * clock, so each run differs.  Simulation build only: the Pi build has
+ * no simulation to seed.
  */
+#ifndef RASPBERRY_PI
 void audio_set_simulation_seed(uint32_t seed);
+#endif
 
 /*
  * audio_thread_func - Producer thread entry point
