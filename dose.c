@@ -77,10 +77,15 @@ DoseAlert dose_alert(int has_reading, double dose, double time_left)
 
     double shown = dose_countdown_seconds(time_left);
 
+    /*
+     * The time comparisons are written as !(shown >= limit), so a NaN
+     * time left, which no current path produces, warns instead of
+     * reading as OK.
+     */
     if (dose_limit_reached(dose))           return DOSE_ALERT_LIMIT;
     if (dose >= ALERT_DANGER)               return DOSE_ALERT_DANGER;
-    if (shown < ALERT_TIME_LEFT_SECONDS)    return DOSE_ALERT_SOON;
+    if (!(shown >= ALERT_TIME_LEFT_SECONDS)) return DOSE_ALERT_SOON;
     if (dose >= ALERT_WARNING)              return DOSE_ALERT_WARNING;
-    if (shown < ALERT_CAUTION_SECONDS)      return DOSE_ALERT_CAUTION;
+    if (!(shown >= ALERT_CAUTION_SECONDS))  return DOSE_ALERT_CAUTION;
     return DOSE_ALERT_OK;
 }

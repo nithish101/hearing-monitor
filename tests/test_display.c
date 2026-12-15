@@ -370,12 +370,12 @@ static void test_textbook_day_reaches_the_limit(void)
     CHECK(strcmp(buf, "99.9%") == 0);
 }
 
-/* Which colour the status line is drawn in: 'R'ed, 'Y'ellow, 'G'reen, 'O'ff */
-static char status_colour(const DashboardView *view)
+/* Which colour a row is drawn in: 'R'ed, 'Y'ellow, 'G'reen, 'O'ff */
+static char row_colour(const DashboardView *view, const char *label)
 {
     static char text[8192];
     render_raw(view, text, sizeof(text), 1);
-    const char *line = strstr(text, "Status:");
+    const char *line = strstr(text, label);
     if (!line)
         return '?';
     const char *end = strchr(line, '\n');
@@ -389,6 +389,11 @@ static char status_colour(const DashboardView *view)
     if (strstr(buf, "\033[33m")) return 'Y';
     if (strstr(buf, "\033[32m")) return 'G';
     return 'O';
+}
+
+static char status_colour(const DashboardView *view)
+{
+    return row_colour(view, "Status:");
 }
 
 static char led_colour(GpioPattern p)
@@ -437,6 +442,97 @@ static void test_status_matches_leds(void)
                 }
             }
     CHECK(mismatches == 0);
+}
+
+/*
+ * The Daily dose and Time Left rows use the status line's boundaries for
+ * their own input: red from 80% or under an hour as shown, yellow from
+ * 60% or under four hours as shown.
+ */
+static void test_rows_match_tiers(void)
+{
+    const double doses[] = {
+        0.0, 30.0, 59.99, 60.0, 70.0, 79.99, 80.0, 90.0,
+        99.9999999, 100.0 - 5e-10, 100.0, 150.0,
+    };
+    const char dose_expected[] = "GGGYYYRRRRRR";
+    const double lefts[] = {
+        INFINITY, 8.0 * 3600.0, 4.0 * 3600.0 + 0.5, 4.0 * 3600.0, 4.0 * 3600.0 - 0.5,
+        3600.4, 3600.0, 3599.6, 3599.0, 1800.0, 1.0, 0.5, 1e-10, 0.0,
+    };
+    const char left_expected[] = "GGGGGYYYRRRRRR";
+    int mismatches = 0;
+
+    for (size_t d = 0; d < sizeof(doses) / sizeof(doses[0]); d++)
+        for (size_t t = 0; t < sizeof(lefts) / sizeof(lefts[0]); t++) {
+            DashboardView view = sample_view();
+            view.has_reading = 1;
+            view.dose = doses[d];
+            view.time_left = lefts[t];
+            char dose_row = row_colour(&view, "Daily dose:");
+            char left_row = row_colour(&view, "Time Left:");
+            if (dose_row != dose_expected[d] || left_row != left_expected[t]) {
+                if (mismatches++ < 5)
+                    fprintf(stderr, "  dose=%.10g left=%g: dose row %c (want %c), time row %c (want %c)\n",
+                            doses[d], lefts[t], dose_row, dose_expected[d],
+                            left_row, left_expected[t]);
+            }
+        }
+    CHECK(mismatches == 0);
+}
+
+/*
+ * The dB row picks its label from the level as printed, so one number
+ * never gets two labels; VERY LOUD is anything above 94 dB.
+ */
+static void test_db_row(void)
+{
+    const struct { float db; const char *shown; const char *label; char colour; } cases[] = {
+        { 69.96f, " 69.9 dB", "QUIET",     'G' },
+        { 70.0f,  " 70.0 dB", "MODERATE",  'G' },
+        { 79.96f, " 79.9 dB", "MODERATE",  'G' },
+        { 80.0f,  " 80.0 dB", "LOUD",      'Y' },
+        { 93.96f, " 93.9 dB", "LOUD",      'Y' },
+        { 94.0f,  " 94.0 dB", "LOUD",      'Y' },
+        { 94.04f, " 94.0 dB", "LOUD",      'Y' },
+        { 94.1f,  " 94.1 dB", "VERY LOUD", 'R' },
+        { 101.0f, "101.0 dB", "VERY LOUD", 'R' },
+    };
+    char text[8192];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        DashboardView view = sample_view();
+        view.db = cases[i].db;
+        render(&view, text, sizeof(text));
+        const char *row = strstr(text, "dB Level:");
+        CHECK(row != NULL);
+        if (!row)
+            continue;
+        char line[256];
+        size_t len = strcspn(row, "\n");
+        if (len >= sizeof(line))
+            len = sizeof(line) - 1;
+        memcpy(line, row, len);
+        line[len] = '\0';
+
+        int ok = strstr(line, cases[i].shown) != NULL
+              && strstr(line, cases[i].label) != NULL
+              && (strcmp(cases[i].label, "LOUD") != 0 || strstr(line, "VERY") == NULL)
+              && row_colour(&view, "dB Level:") == cases[i].colour;
+        if (!ok)
+            fprintf(stderr, "  %.2f dB: got \"%s\", colour %c\n",
+                    cases[i].db, line, row_colour(&view, "dB Level:"));
+        CHECK(ok);
+    }
+
+    /* From a fresh start, the dB row is red exactly when the status is */
+    for (int tenth = 935; tenth <= 950; tenth++) {
+        DashboardView view = sample_view();
+        float db = tenth / 10.0f;
+        view.db = db;
+        view.dose = 0.0;
+        view.time_left = dose_seconds_left(0.0, db);
+        CHECK((row_colour(&view, "dB Level:") == 'R') == (status_colour(&view) == 'R'));
+    }
 }
 
 /* main()'s step from a shared snapshot to the view the dashboard draws */
@@ -530,6 +626,8 @@ int main(void)
     test_format_countdown();
     test_textbook_day_reaches_the_limit();
     test_status_matches_leds();
+    test_rows_match_tiers();
+    test_db_row();
     test_view_from_snapshot();
     test_summary();
     return check_report("test_display");

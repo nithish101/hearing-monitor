@@ -27,13 +27,16 @@
 #define BAR_WIDTH   25
 
 /*
- * Level bands for the dB row.  LOUD starts where the dose starts
- * counting (DOSE_THRESHOLD_DB); VERY LOUD starts at 94 dB, the level that
- * uses up a whole day's allowance in ALERT_TIME_LEFT_SECONDS (1 h), so it
- * is red exactly when the status line is red for the time left.
+ * Level bands for the dB row, compared on the level as it is shown
+ * (rounded down to 0.1 dB), so one printed number always gets one label.
+ * LOUD starts where the dose starts counting (DOSE_THRESHOLD_DB).  VERY
+ * LOUD is anything above 94 dB, the level that uses up a whole day's
+ * allowance in exactly ALERT_TIME_LEFT_SECONDS (1 h): from a fresh start
+ * it is red exactly when the status line is red for the time left.  With
+ * dose already used, the status turns red at lower levels too.
  */
-#define DB_VERY_LOUD   94.0f
-#define DB_MODERATE    70.0f
+#define DB_VERY_LOUD   94.0
+#define DB_MODERATE    70.0
 
 /* ── View ───────────────────────────────────────────────────────────── */
 
@@ -107,30 +110,52 @@ void format_dose(double dose, char *buf, size_t bufsize)
 
 /* ── Colors and Bar ─────────────────────────────────────────────────── */
 
-static const char *dose_color(double dose)
+/* The colour of each tier, the same as its LED (gpio_pattern) */
+static const char *alert_color(DoseAlert alert)
 {
-    if (dose >= ALERT_DANGER || dose_limit_reached(dose)) return RED;
-    if (dose >= ALERT_WARNING) return YELLOW;
-    return GREEN;
-}
-
-/* Levels that add to the dose are at least yellow */
-static const char *db_color(float db)
-{
-    if (db >= DB_VERY_LOUD) return RED;
-    if (db >= DOSE_THRESHOLD_DB) return YELLOW;
-    return GREEN;
+    switch (alert) {
+    case DOSE_ALERT_LIMIT:
+    case DOSE_ALERT_DANGER:
+    case DOSE_ALERT_SOON:
+        return RED;
+    case DOSE_ALERT_WARNING:
+    case DOSE_ALERT_CAUTION:
+        return YELLOW;
+    case DOSE_ALERT_OK:
+        return GREEN;
+    case DOSE_ALERT_WAITING:
+        break;
+    }
+    return DIM;
 }
 
 /*
- * Less than an hour to the limit is red, less than four is yellow, the
- * same bands as the status line, compared on the time as it is shown
+ * The dose and Time Left rows take their colour from dose_alert() with
+ * the other input left out, so their boundaries are the status line's
+ * and are written down once, in dose.c.
  */
+static const char *dose_color(double dose)
+{
+    return alert_color(dose_alert(1, dose, INFINITY));
+}
+
 static const char *time_left_color(double seconds)
 {
-    double shown = dose_countdown_seconds(seconds);
-    if (shown < ALERT_TIME_LEFT_SECONDS) return RED;
-    if (shown < ALERT_CAUTION_SECONDS)   return YELLOW;
+    return alert_color(dose_alert(1, 0.0, seconds));
+}
+
+/* The dB level as the dashboard prints it: rounded down to 0.1 dB */
+static double shown_db(float db)
+{
+    /* db is a float, so 94.1 arrives as 94.0999985; the epsilon keeps it */
+    return floor((double)db * 10.0 + 1e-3) / 10.0;
+}
+
+/* Levels that add to the dose are at least yellow */
+static const char *db_color(double shown)
+{
+    if (shown > DB_VERY_LOUD)      return RED;
+    if (shown >= DOSE_THRESHOLD_DB) return YELLOW;
     return GREEN;
 }
 
@@ -177,12 +202,13 @@ void display_dashboard(FILE *out, const DashboardView *view)
     if (!view->has_reading) {
         fputs(CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    " DIM "waiting for the first reading…" RESET "\n", out);
     } else {
+        double db = shown_db(view->db);
         fprintf(out, CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    %s%5.1f dB" RESET,
-                db_color(view->db), view->db);
-        if (view->db >= DB_VERY_LOUD)            fputs("   " RED "🔴 VERY LOUD" RESET, out);
-        else if (view->db >= DOSE_THRESHOLD_DB)  fputs("   " YELLOW "🟡 LOUD" RESET, out);
-        else if (view->db >= DB_MODERATE)        fputs("   " GREEN "🟢 MODERATE" RESET, out);
-        else                                     fputs("   " DIM "🔵 QUIET" RESET, out);
+                db_color(db), db);
+        if (db > DB_VERY_LOUD)                fputs("   " RED "🔴 VERY LOUD" RESET, out);
+        else if (db >= DOSE_THRESHOLD_DB)     fputs("   " YELLOW "🟡 LOUD" RESET, out);
+        else if (db >= DB_MODERATE)           fputs("   " GREEN "🟢 MODERATE" RESET, out);
+        else                                  fputs("   " DIM "🔵 QUIET" RESET, out);
         fputs("\n", out);
 
         /* On its own row, so the dB row stays inside the box */

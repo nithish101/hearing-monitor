@@ -132,9 +132,12 @@ static void test_alert_tiers(void)
      * the tier follows the time as shown.
      */
     CHECK(dose_alert(1, 10.0, 3599.4)          == DOSE_ALERT_CAUTION);
+
+    /* A NaN time left warns rather than reading as OK */
+    CHECK(dose_alert(1, 10.0, NAN)             == DOSE_ALERT_SOON);
 }
 
-/* VERY LOUD on the dashboard starts at the level that allows one hour */
+/* VERY LOUD on the dashboard is any level above the one that allows one hour */
 static void test_one_hour_level(void)
 {
     CHECK(fabs(dose_allowed_seconds(94.0) - ALERT_TIME_LEFT_SECONDS) < 1e-6);
