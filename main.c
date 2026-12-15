@@ -60,10 +60,11 @@ static SharedData shared;
  *
  * They are blocked in every thread and collected by one thread with
  * sigwait(), so no code runs inside a signal handler: the signal thread
- * is ordinary code and can call shared_stop(), which wakes every thread
- * waiting on shared.changed at once.  The display loop then needs no
- * polling to notice a signal, and a worker that fails ends the program
- * just as fast.
+ * is ordinary code and can call shared_stop(), which broadcasts both
+ * condition variables (shared.changed for the workers, shared.result for
+ * the display loop), so every thread wakes at once.  Nothing polls to
+ * notice a signal, and a worker that fails ends the program just as
+ * fast.
  */
 static sigset_t stop_signals;
 
@@ -222,7 +223,7 @@ int main(void)
 
     /* ── Initialize GPIO (no-op on non-Pi) ───────────────────────── */
     /*
-     * The dashboard clears the screen every second, so a warning printed
+     * The dashboard clears the screen at every reading, so a warning printed
      * here would vanish; it is kept on the dashboard instead.
      */
     const char *notice = NULL;

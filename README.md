@@ -4,7 +4,7 @@
 
 Measures ambient sound in real time and tracks your **noise dose**: how much of a day's safe exposure you have used, using the NIOSH recommended exposure limit. It estimates how long you can stay at the current level before reaching 100%, and lights a green, yellow or red LED (plus a buzzer at the limit).
 
-Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard, coordinated with a mutex and a condition variable.
+Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard once per reading, coordinated with a mutex and two condition variables.
 
 ![Terminal dashboard in simulation mode: 93.3 dB marked LOUD, daily dose 0.95%, 1h 9m 52s left at this level, yellow status LOUD, limit in 1h 9m 52s](docs/screenshots/terminal.png)
 
@@ -111,7 +111,7 @@ make smoke                  # start the program and stop it with SIGINT, SIGTERM
 make pi-check               # build the Pi version without a Pi (needs libasound2-dev)
 ```
 
-The tests check the dose model against the published NIOSH table, every alert tier and its boundaries, that the status line and the LEDs agree over a grid of doses and times left, the dashboard text and layout in each state, the simulated levels, the dB conversion, and the producer and consumer threads running together, including that a shutdown wakes them at once. `make smoke` starts the real program and checks that SIGINT, SIGTERM and SIGHUP (and SIGTERM and SIGHUP sent together) each stop it cleanly within 150 ms, sent after a random delay, and that a mistyped `HEARING_MONITOR_SEED` is refused.
+The tests check the dose model against the published NIOSH table, every alert tier and its boundaries, that the status line and the LEDs agree over a grid of doses and times left, the dashboard text and layout in each state, the simulated levels, the dB conversion, and the producer and consumer threads running together, including that a shutdown wakes them at once. `make smoke` starts the real program and checks that SIGINT, SIGTERM and SIGHUP (and SIGTERM and SIGHUP sent together) each stop it cleanly within 100 ms, sent after a random delay and timed inside one Perl process, that a closed output stops it cleanly too, and that a mistyped `HEARING_MONITOR_SEED` is refused.
 
 CI runs on every push and pull request: the build, tests and smoke test with gcc and clang on Linux and with clang on macOS, and the tests under ThreadSanitizer (gcc). It also builds the Pi version against real ALSA and a pigpio stand-in (`tests/stubs/`), then checks that it:
 
@@ -152,7 +152,7 @@ Four threads run concurrently:
 3. **Main thread** — redraws the terminal dashboard as soon as each reading has been processed (about once a second) and drives the GPIO indicators (green/yellow/red LED, buzzer at the limit).
 4. **Signal thread** — waits for SIGINT, SIGTERM or SIGHUP and starts the shutdown (see below).
 
-All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and a shutdown broadcasts on the same condition variable, so every thread stops within milliseconds of Ctrl-C. Stop signals are blocked first thing in `main`, before pigpio starts helper threads of its own, so every thread inherits the mask and only the signal thread collects them, with `sigwait`. No code runs inside a signal handler (locking a mutex there can deadlock), and the signal thread starts the same shutdown a failing worker does. A second signal at least two seconds after the first forces an exit, in case a shutdown hangs; signals sent together count as one. Timed waits use the monotonic clock, so changing the system time cannot stall or spin them.
+All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and publishes each result on a second condition variable that the display loop waits on, so it redraws once per reading. A shutdown broadcasts on both, so every thread stops within milliseconds of Ctrl-C. Stop signals are blocked first thing in `main`, before pigpio starts helper threads of its own, so every thread inherits the mask and only the signal thread collects them, with `sigwait`. No code runs inside a signal handler (locking a mutex there can deadlock), and the signal thread starts the same shutdown a failing worker does. A second signal at least two seconds after the first forces an exit, in case a shutdown hangs; signals sent together count as one, and a second Ctrl-C sooner than that prints how to force quit. SIGPIPE is ignored, so if whatever reads the output goes away (`| head`, a closed `tee`), the program stops cleanly with the LEDs off instead of dying mid-frame. Timed waits use the monotonic clock, so changing the system time cannot stall or spin them.
 
 ### The noise-dose model
 
@@ -204,9 +204,10 @@ Time left is compared as the dashboard shows it, rounded up to the second, so th
 ├── gpio.c            Which indicators to light, and LED and buzzer control (pigpio on Pi)
 ├── gpio.h
 ├── shared.c          Thread start-up and shutdown, publishing readings, clock-safe waits
-├── shared.h          Shared data, condition variable, constants, pin assignments
-├── tests/            Unit and thread tests (test_*.c), smoke.sh, a check helper,
-│                     a pigpio stand-in (stubs/) and a stereo-only ALSA device (alsa/)
+├── shared.h          Shared data, condition variables, constants, pin assignments
+├── tests/            Unit and thread tests (test_*.c), smoke.sh and its Perl
+│                     helpers, a check helper, a pigpio stand-in (stubs/) and a
+│                     stereo-only ALSA device (alsa/)
 ├── docs/             Dashboard screenshot and GIF, and the scripts that render them
 ├── .github/workflows/ci.yml
 ├── Makefile

@@ -57,8 +57,8 @@ int shared_init(SharedData *shared)
     }
 #ifndef __APPLE__
     /*
-     * macOS has no pthread_condattr_setclock; there wait_while_running
-     * uses a relative wait instead, which is also immune to clock steps.
+     * macOS has no pthread_condattr_setclock; there wait_on() uses a
+     * relative wait instead, which is also immune to clock steps.
      */
     if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) != 0) {
         pthread_condattr_destroy(&attr);
