@@ -271,6 +271,44 @@ static void test_wait_for_result(void)
     shared_destroy(&shared);
 }
 
+/* Publishes one result 100 ms after it starts, as the consumer would */
+static void *publish_later(void *arg)
+{
+    SharedData *shared = arg;
+    sleep_us(100000);
+    pthread_mutex_lock(&shared->lock);
+    shared_publish_result(shared, 90.0f, monotonic_seconds(), 1.0, 7200.0);
+    pthread_mutex_unlock(&shared->lock);
+    return NULL;
+}
+
+/*
+ * A result published while the display loop is already waiting wakes it
+ * at once: the wait ends when the broadcast arrives, not when its 5 s
+ * timeout runs out.  The result comes from another thread after the wait
+ * has begun, so the wait cannot return on its condition alone.
+ */
+static void test_result_wakes_waiter(void)
+{
+    SharedData shared;
+    shared_setup(&shared);
+    pthread_t publisher;
+    CHECK(pthread_create(&publisher, NULL, publish_later, &shared) == 0);
+
+    double start = monotonic_seconds();
+    CHECK(wait_for_result(&shared, 0, 5000000) == 1);
+    double waited = monotonic_seconds() - start;
+    CHECK(waited >= 0.08);
+    CHECK(waited < 0.5);
+
+    pthread_mutex_lock(&shared.lock);
+    CHECK(shared.processed == 1);
+    pthread_mutex_unlock(&shared.lock);
+
+    pthread_join(publisher, NULL);
+    shared_destroy(&shared);
+}
+
 int main(void)
 {
     test_consumer_accumulates_dose();
@@ -281,5 +319,6 @@ int main(void)
     test_publish_after_stop();
     test_snapshot_waits_for_consumer();
     test_wait_for_result();
+    test_result_wakes_waiter();
     return check_report("test_pipeline");
 }
