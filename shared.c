@@ -67,6 +67,11 @@ int shared_init(SharedData *shared)
     }
 #endif
     int rc = pthread_cond_init(&shared->changed, &attr);
+    if (rc == 0) {
+        rc = pthread_cond_init(&shared->result, &attr);
+        if (rc != 0)
+            pthread_cond_destroy(&shared->changed);
+    }
     pthread_condattr_destroy(&attr);
     if (rc != 0) {
         pthread_mutex_destroy(&shared->lock);
@@ -78,6 +83,7 @@ int shared_init(SharedData *shared)
 void shared_destroy(SharedData *shared)
 {
     pthread_cond_destroy(&shared->changed);
+    pthread_cond_destroy(&shared->result);
     pthread_mutex_destroy(&shared->lock);
 }
 
@@ -109,6 +115,7 @@ void shared_stop(SharedData *shared, int failed)
     if (failed)
         shared->failed = 1;
     pthread_cond_broadcast(&shared->changed);
+    pthread_cond_broadcast(&shared->result);
     pthread_mutex_unlock(&shared->lock);
 }
 
@@ -123,14 +130,30 @@ void shared_snapshot(SharedData *shared, SharedSnapshot *snapshot)
     pthread_mutex_unlock(&shared->lock);
 }
 
+void shared_publish_result(SharedData *shared, float db, double sample_time,
+                           double dose, double time_left)
+{
+    shared->dose           = dose;
+    shared->time_left      = time_left;
+    shared->processed_db   = db;
+    shared->processed_time = sample_time;
+    shared->processed++;
+    pthread_cond_broadcast(&shared->result);
+}
+
 /* ── Waiting ────────────────────────────────────────────────────────── */
 
-int wait_while_running(SharedData *shared, long us)
+/*
+ * wait_on - wait on `cond` while running is set and, if `seen` is given,
+ *           processed still equals *seen, until `us` microseconds pass
+ */
+static int wait_on(SharedData *shared, pthread_cond_t *cond,
+                   const unsigned long *seen, long us)
 {
     double end = monotonic_seconds() + (double)us / 1e6;
 
     pthread_mutex_lock(&shared->lock);
-    while (shared->running) {
+    while (shared->running && (!seen || shared->processed == *seen)) {
         double remaining = end - monotonic_seconds();
         if (remaining <= 0.0)
             break;
@@ -142,14 +165,24 @@ int wait_while_running(SharedData *shared, long us)
          */
 #ifdef __APPLE__
         struct timespec relative = to_timespec(remaining);
-        pthread_cond_timedwait_relative_np(&shared->changed, &shared->lock, &relative);
+        pthread_cond_timedwait_relative_np(cond, &shared->lock, &relative);
 #else
         struct timespec deadline = to_timespec(monotonic_seconds() + remaining);
-        pthread_cond_timedwait(&shared->changed, &shared->lock, &deadline);
+        pthread_cond_timedwait(cond, &shared->lock, &deadline);
 #endif
     }
     int running = shared->running;
     pthread_mutex_unlock(&shared->lock);
 
     return running;
+}
+
+int wait_while_running(SharedData *shared, long us)
+{
+    return wait_on(shared, &shared->changed, NULL, us);
+}
+
+int wait_for_result(SharedData *shared, unsigned long seen, long us)
+{
+    return wait_on(shared, &shared->result, &seen, us);
 }

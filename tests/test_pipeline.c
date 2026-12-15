@@ -235,6 +235,42 @@ static void test_wait_while_running_times_out(void)
     shared_destroy(&shared);
 }
 
+/*
+ * The display loop's wait ends as soon as a reading is processed, not
+ * when a raw sample arrives, and otherwise runs to its timeout.
+ */
+static void test_wait_for_result(void)
+{
+    SharedData shared;
+    shared_setup(&shared);
+    pthread_t consumer;
+    CHECK(pthread_create(&consumer, NULL, processing_thread_func, &shared) == 0);
+
+    /* Nothing processed: waits the whole 200 ms */
+    double start = monotonic_seconds();
+    CHECK(wait_for_result(&shared, 0, 200000) == 1);
+    double waited = monotonic_seconds() - start;
+    CHECK(waited >= 0.19);
+
+    /* One reading processed: a 5 s wait for it ends within a second */
+    CHECK(produce(&shared, 90.0, monotonic_seconds()) == 1);
+    start = monotonic_seconds();
+    CHECK(wait_for_result(&shared, 0, 5000000) == 1);
+    CHECK(monotonic_seconds() - start < 1.0);
+
+    /* Already past `seen`: returns at once */
+    start = monotonic_seconds();
+    CHECK(wait_for_result(&shared, 7, 5000000) == 1);
+    CHECK(monotonic_seconds() - start < 1.0);
+
+    /* A shutdown ends the wait and reports it */
+    shared_stop(&shared, 0);
+    CHECK(wait_for_result(&shared, 1, 5000000) == 0);
+
+    pthread_join(consumer, NULL);
+    shared_destroy(&shared);
+}
+
 int main(void)
 {
     test_consumer_accumulates_dose();
@@ -244,5 +280,6 @@ int main(void)
     test_init_state();
     test_publish_after_stop();
     test_snapshot_waits_for_consumer();
+    test_wait_for_result();
     return check_report("test_pipeline");
 }

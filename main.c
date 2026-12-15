@@ -9,7 +9,7 @@
  *                                        ▼
  *                                ┌───────────────┐
  *                                │  Main Thread   │
- *                                │  (display, 1s) │
+ *                                │  (per reading) │
  *                                └───────────────┘
  *                                        │
  *                                        ▼
@@ -21,8 +21,8 @@
  * This file:
  *   1. Initializes the shared data, mutex, and GPIO (on Pi)
  *   2. Spawns the audio producer and processing consumer threads
- *   3. Runs a 1-second display loop that draws the dashboard (display.c)
- *      and drives GPIO indicators
+ *   3. Runs a display loop that redraws the dashboard (display.c) once
+ *      per processed reading and drives GPIO indicators
  *   4. On SIGINT (Ctrl-C), SIGTERM or SIGHUP, stops every thread and
  *      joins them, from a dedicated signal thread
  */
@@ -237,9 +237,13 @@ int main(void)
     view.notice = notice;
 
     /*
-     * Waiting on shared.changed between frames means a stop signal or a
-     * failing worker ends the loop at once, with one wakeup per frame.
+     * One frame per processed reading: the loop waits on shared.result,
+     * which the consumer broadcasts once per reading, so every frame
+     * shows a new reading and none is skipped or shown twice.  A stop
+     * signal or a failing worker broadcasts it too and ends the loop at
+     * once.  If no reading comes, it redraws after DISPLAY_MAX_WAIT_US.
      */
+    unsigned long shown = 0;
     while (1) {
         pthread_mutex_lock(&shared.lock);
         int running = shared.running;
@@ -249,20 +253,14 @@ int main(void)
 
         SharedSnapshot snap;
         shared_snapshot(&shared, &snap);
-        double now = monotonic_seconds();
-
-        view.has_reading = snap.processed > 0;
-        view.db          = snap.db;
-        view.dose        = snap.dose;
-        view.time_left   = snap.time_left;
-        view.reading_age = snap.processed > 0 ? now - snap.sample_time : 0.0;
-        view.elapsed     = now - started;
+        dashboard_view_update(&view, &snap, monotonic_seconds(), started);
         display_dashboard(stdout, &view);
 
         /* ── Drive GPIO indicators ───────────────────────────────── */
         gpio_update(view.has_reading, view.dose, view.time_left);
 
-        if (!wait_while_running(&shared, DISPLAY_INTERVAL_US))
+        shown = snap.processed;
+        if (!wait_for_result(&shared, shown, DISPLAY_MAX_WAIT_US))
             break;
     }
 

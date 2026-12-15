@@ -53,13 +53,11 @@ void *processing_thread_func(void *arg)
                                                SAMPLE_INTERVAL_S);
         previous_time = shared->sample_time;
 
-        shared->dose      = dose_add(shared->dose, db, seconds);
-        shared->time_left = dose_seconds_left(shared->dose, db);
+        double dose = dose_add(shared->dose, db, seconds);
 
-        /* Publish which reading these results belong to */
-        shared->processed_db   = (float)db;
-        shared->processed_time = shared->sample_time;
-        shared->processed++;
+        /* Record which reading these results belong to, and wake the display */
+        shared_publish_result(shared, (float)db, shared->sample_time,
+                              dose, dose_seconds_left(dose, db));
 
         shared->updated = 0;            /* mark sample as consumed */
     }

@@ -35,6 +35,19 @@
 #define DB_VERY_LOUD   94.0f
 #define DB_MODERATE    70.0f
 
+/* ── View ───────────────────────────────────────────────────────────── */
+
+void dashboard_view_update(DashboardView *view, const SharedSnapshot *snap,
+                           double now, double started)
+{
+    view->has_reading = snap->processed > 0;
+    view->db          = view->has_reading ? snap->db : 0.0f;
+    view->dose        = snap->dose;
+    view->time_left   = snap->time_left;
+    view->reading_age = view->has_reading ? now - snap->sample_time : 0.0;
+    view->elapsed     = now - started;
+}
+
 /* ── Formatting ─────────────────────────────────────────────────────── */
 
 void format_duration(double seconds, char *buf, size_t bufsize)

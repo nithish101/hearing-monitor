@@ -439,6 +439,41 @@ static void test_status_matches_leds(void)
     CHECK(mismatches == 0);
 }
 
+/* main()'s step from a shared snapshot to the view the dashboard draws */
+static void test_view_from_snapshot(void)
+{
+    DashboardView view = sample_view();
+    SharedSnapshot snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.db = 0.0f;
+    snap.dose = 0.0;
+    snap.time_left = INFINITY;
+
+    /* Before the first processed reading: nothing measured is shown */
+    dashboard_view_update(&view, &snap, 105.0, 100.0);
+    CHECK(view.has_reading == 0);
+    CHECK(view.reading_age == 0.0);
+    CHECK(view.elapsed == 5.0);
+    CHECK(view.simulated == 1);                 /* left alone */
+    char text[8192];
+    render(&view, text, sizeof(text));
+    CHECK(strstr(text, "WAITING FOR THE FIRST READING") != NULL);
+    CHECK(strstr(text, "0.0 dB") == NULL);
+
+    /* After one: the processed level, dose and age */
+    snap.processed = 3;
+    snap.db = 92.5f;
+    snap.dose = 4.0;
+    snap.time_left = 3000.0;
+    snap.sample_time = 103.5;
+    dashboard_view_update(&view, &snap, 105.0, 100.0);
+    CHECK(view.has_reading == 1);
+    CHECK(view.db == 92.5f);
+    CHECK(view.dose == 4.0);
+    CHECK(view.time_left == 3000.0);
+    CHECK(view.reading_age == 1.5);
+}
+
 int main(void)
 {
     test_format_duration();
@@ -457,5 +492,6 @@ int main(void)
     test_format_countdown();
     test_textbook_day_reaches_the_limit();
     test_status_matches_leds();
+    test_view_from_snapshot();
     return check_report("test_display");
 }

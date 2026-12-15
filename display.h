@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "shared.h"
+
 typedef struct {
     int    has_reading;   /* 0 until the first sample arrives            */
     int    simulated;     /* 1 in simulation mode, 0 with a microphone   */
@@ -28,6 +30,19 @@ typedef struct {
  * stalled microphone is visible instead of an old level looking current.
  */
 #define DISPLAY_STALE_SECONDS  3.0
+
+/*
+ * dashboard_view_update - fill a view's reading fields from a snapshot
+ *
+ * Shows nothing measured until the first reading has been processed
+ * (has_reading = 0), so the dashboard never pairs an old dose with a new
+ * level or shows a made-up 0 dB.  simulated and notice are left alone.
+ *
+ * @param now      monotonic_seconds() at the time of drawing
+ * @param started  monotonic_seconds() when monitoring started
+ */
+void dashboard_view_update(DashboardView *view, const SharedSnapshot *snap,
+                           double now, double started);
 
 /*
  * format_duration - write a duration such as "1h 5m 3s", "4m 0s" or "9s"
