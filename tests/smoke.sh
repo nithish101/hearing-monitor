@@ -2,12 +2,13 @@
 # smoke.sh - start the real program and check how it stops
 #
 # Checks that SIGINT, SIGTERM and SIGHUP each end the program cleanly
-# (exit status 0, summary printed) and quickly (within 150 ms), that a
+# (exit status 0, summary printed) and quickly (within 100 ms), that a
 # SIGTERM and SIGHUP sent together still give a clean stop, and, for the
 # simulation build, that a mistyped HEARING_MONITOR_SEED is refused.
 #
 # Each signal is sent after a random delay, so a slow stop cannot hide by
-# landing at the same point of the one-second display loop every time.
+# landing at the same point of the once-per-reading display loop every
+# time.
 # The program must still be running when a signal is sent, and one that
 # ignores it is killed after two seconds and reported.
 #
@@ -21,74 +22,18 @@ MODE=${2:-sim}
 OUT=$(mktemp)
 trap 'rm -f "$OUT"' EXIT
 status=0
-LIMIT_MS=150
+LIMIT_MS=100
 
-# Milliseconds; date +%N is GNU-only, so use Perl, which Linux and macOS
-# both ship.
-now_ms() {
-    perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000'
-}
-
-# A delay between 1.2 and 2.2 seconds
-random_delay() {
-    perl -e 'printf "%.3f\n", 1.2 + rand(1.0)'
-}
+HERE=$(dirname "$0")
 
 # stop_with NAME SIGNAL... - start the program, send the signals back to
-# back after a random delay and check that it stops cleanly and quickly
+# back after a random delay and check that it stops cleanly and quickly.
+# The timing is done inside one Perl process (stop_with.pl), so a busy
+# machine slows the measurement no more than it slows the program.
 stop_with() {
     name=$1
     shift
-
-    "$BIN" > "$OUT" 2>&1 &
-    pid=$!
-    sleep "$(random_delay)"
-
-    if ! kill -0 "$pid" 2>/dev/null; then
-        echo "$name: the program exited before the signal was sent"
-        status=1
-        wait "$pid" 2>/dev/null
-        return
-    fi
-
-    start=$(now_ms)
-    for sig in "$@"; do
-        if ! kill -s "$sig" "$pid"; then
-            echo "$name: could not send SIG$sig"
-            status=1
-            kill -9 "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
-            return
-        fi
-    done
-
-    # Wait up to 2 s for it to exit, checking every 10 ms, then kill it
-    waited=0
-    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 200 ]; do
-        sleep 0.01
-        waited=$((waited + 1))
-    done
-    if kill -0 "$pid" 2>/dev/null; then
-        kill -9 "$pid"
-        wait "$pid" 2>/dev/null
-        echo "$name: still running 2 s after the signal, killed"
-        status=1
-        return
-    fi
-
-    wait "$pid"
-    code=$?
-    ms=$(( $(now_ms) - start ))
-
-    if [ "$code" -ne 0 ]; then
-        echo "$name: exit status $code, expected 0"; status=1
-    elif ! grep -q "Final noise dose" "$OUT"; then
-        echo "$name: no summary printed"; status=1
-    elif [ "$ms" -gt "$LIMIT_MS" ]; then
-        echo "$name: took ${ms} ms to stop, limit ${LIMIT_MS} ms"; status=1
-    else
-        echo "$name: stopped cleanly in ${ms} ms"
-    fi
+    perl "$HERE/stop_with.pl" "$LIMIT_MS" "$name" "$BIN" "$@" || status=1
 }
 
 stop_with SIGINT  INT
