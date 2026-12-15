@@ -46,6 +46,20 @@ stop_with "SIGTERM and SIGHUP together" TERM HUP
 # Output piped into something that exits must stop it cleanly, not kill it
 perl "$HERE/closed_output.pl" "$BIN" || status=1
 
+# A write error other than a closed pipe (a full disk) exits 1 with the
+# reason; /dev/full is Linux-only
+if [ -w /dev/full ]; then
+    timeout 10 "$BIN" > /dev/full 2> "$OUT"
+    code=$?
+    if [ "$code" -ne 1 ]; then
+        echo "full disk: exit status $code, expected 1"; status=1
+    elif ! grep -q "cannot write the dashboard" "$OUT"; then
+        echo "full disk: no error message"; status=1
+    else
+        echo "full disk: stopped with an error"
+    fi
+fi
+
 # Output that nothing reads any more must not stop Ctrl-C from working
 perl "$HERE/stalled_output.pl" "$LIMIT_MS" "$BIN" || status=1
 

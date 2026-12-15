@@ -5,8 +5,8 @@
 # Usage: tests/closed_output.pl PROGRAM
 #
 # Reads the first byte of the program's output, closes the pipe and
-# expects the program to notice at its next frame and exit with status 0
-# and "Output closed" on stderr, not to die of SIGPIPE.
+# expects the program to notice at its next frame and exit with status 0,
+# with its summary and "Output closed" on stderr, not to die of SIGPIPE.
 
 use strict;
 use warnings;
@@ -22,6 +22,7 @@ pipe(my $reader, my $writer) or die "pipe: $!\n";
 my $pid = fork() // die "fork: $!\n";
 if ($pid == 0) {
     close($reader);
+    $SIG{PIPE} = 'DEFAULT';     # test the program's own handling, not ours
     open(STDOUT, '>&', $writer) or POSIX::_exit(127);
     open(STDERR, '>&', $err_fh) or POSIX::_exit(127);
     exec($bin) or POSIX::_exit(127);
@@ -29,12 +30,12 @@ if ($pid == 0) {
 close($writer);
 
 my $byte;
-my $got = sysread($reader, $byte, 1);
-close($reader);
-
+my $got = 0;
 my $done = eval {
     local $SIG{ALRM} = sub { die "timeout\n" };
     alarm(5);
+    $got = sysread($reader, $byte, 1);
+    close($reader);
     waitpid($pid, 0);
     alarm(0);
     1;
@@ -43,7 +44,7 @@ my $code = $?;
 unless ($done) {
     kill('KILL', $pid);
     waitpid($pid, 0);
-    print "closed output: still running 5 s after the output closed, killed\n";
+    print "closed output: still running after 5 s, killed\n";
     exit 1;
 }
 unless ($got) {
@@ -65,6 +66,10 @@ if ($status != 0) {
 }
 if ($stderr !~ /Output closed/) {
     print "closed output: no \"Output closed\" message\n";
+    exit 1;
+}
+if ($stderr !~ /Final noise dose|No readings were taken/) {
+    print "closed output: no summary on stderr\n";
     exit 1;
 }
 print "closed output: stopped cleanly\n";

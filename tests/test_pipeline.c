@@ -303,12 +303,13 @@ static void test_result_wakes_waiter(void)
     SharedData shared;
     shared_setup(&shared);
     pthread_t publisher;
-    CHECK(pthread_create(&publisher, NULL, publish_later, &shared) == 0);
 
+    /* Timed from before the publisher starts its 100 ms sleep */
     double start = monotonic_seconds();
+    CHECK(pthread_create(&publisher, NULL, publish_later, &shared) == 0);
     CHECK(wait_for_result(&shared, 0, 5000000) == 1);
     double waited = monotonic_seconds() - start;
-    CHECK(waited >= 0.08);
+    CHECK(waited >= 0.095);
     CHECK(waited < 0.5);
 
     pthread_mutex_lock(&shared.lock);

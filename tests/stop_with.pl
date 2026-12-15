@@ -9,9 +9,11 @@
 # the time measured is the program's own and not the cost of starting
 # `sleep` or `kill`, which grows quickly on a busy machine.
 #
-# Passes (exit 0) when the program exits with status 0 within LIMIT_MS
-# and prints its summary.  A program that has not exited 2 s after the
-# signals is killed and reported.
+# Passes (exit 0) when the program exits with status 0 within LIMIT_MS,
+# prints its summary and prints no "Still stopping" hint, which signals
+# sent together must not trigger.  A program that has not exited 2 s
+# after the signals is killed and reported.  On any failure the last
+# lines of the program's output are printed too, to show why.
 
 use strict;
 use warnings;
@@ -24,6 +26,22 @@ die "usage: $0 LIMIT_MS NAME PROGRAM SIGNAL...\n" unless @signals;
 
 my ($out_fh, $out_path) = tempfile(UNLINK => 1);
 
+# Print a failure with the end of the program's output, then fail
+sub fail {
+    my ($message) = @_;
+    print "$name: $message\n";
+    if (open(my $in, '<', $out_path)) {
+        my @lines = <$in>;
+        @lines = @lines[-5 .. -1] if @lines > 5;
+        for (@lines) {
+            s/\e\[[0-9;?]*[A-Za-z]//g;        # drop colour codes
+            $_ .= "\n" unless /\n\z/;
+            print "    | $_";
+        }
+    }
+    exit 1;
+}
+
 my $pid = fork() // die "$name: fork failed: $!\n";
 if ($pid == 0) {
     open(STDOUT, '>&', $out_fh) or POSIX::_exit(127);
@@ -34,17 +52,16 @@ if ($pid == 0) {
 sleep(1.2 + rand(1.0));
 
 if (waitpid($pid, POSIX::WNOHANG()) == $pid) {
-    print "$name: the program exited before the signal was sent\n";
-    exit 1;
+    fail(sprintf("the program exited before the signal was sent (status %d)",
+                 POSIX::WIFEXITED($?) ? POSIX::WEXITSTATUS($?) : -1));
 }
 
 my $start = time();
 for my $sig (@signals) {
     unless (kill($sig, $pid)) {
-        print "$name: could not send SIG$sig\n";
         kill('KILL', $pid);
         waitpid($pid, 0);
-        exit 1;
+        fail("could not send SIG$sig");
     }
 }
 
@@ -60,29 +77,18 @@ my $ms = int((time() - $start) * 1000);
 unless ($done) {
     kill('KILL', $pid);
     waitpid($pid, 0);
-    print "$name: still running 2 s after the signal, killed\n";
-    exit 1;
+    fail("still running 2 s after the signal, killed");
 }
 
 open(my $in, '<', $out_path) or die "$name: cannot read the output: $!\n";
 my $output = do { local $/; <$in> };
 
-if (POSIX::WIFSIGNALED($code)) {
-    printf "%s: killed by signal %d\n", $name, POSIX::WTERMSIG($code);
-    exit 1;
-}
+fail(sprintf("killed by signal %d", POSIX::WTERMSIG($code))) if POSIX::WIFSIGNALED($code);
 my $status = POSIX::WEXITSTATUS($code);
-if ($status != 0) {
-    print "$name: exit status $status, expected 0\n";
-    exit 1;
-}
-if ($output !~ /Final noise dose/) {
-    print "$name: no summary printed\n";
-    exit 1;
-}
-if ($ms > $limit_ms) {
-    print "$name: took $ms ms to stop, limit $limit_ms ms\n";
-    exit 1;
-}
+fail("exit status $status, expected 0") if $status != 0;
+fail("no summary printed") if $output !~ /Final noise dose/;
+fail("printed the \"Still stopping\" hint for signals sent together")
+    if $output =~ /Still stopping/;
+fail("took $ms ms to stop, limit $limit_ms ms") if $ms > $limit_ms;
 print "$name: stopped cleanly in $ms ms\n";
 exit 0;
