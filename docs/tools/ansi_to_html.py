@@ -2,7 +2,7 @@
 """Turn a recorded dashboard run into one HTML page per frame.
 
 Usage:
-    HEARING_MONITOR_SEED=2025 timeout -s INT 21.5 ./hearing_monitor > run.log
+    HEARING_MONITOR_SEED=2025 timeout -s INT 44.5 ./hearing_monitor > run.log
     python3 docs/tools/ansi_to_html.py run.log frames/
 
 Each frame starts where the program clears the screen.  The ANSI colours

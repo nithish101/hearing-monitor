@@ -6,12 +6,12 @@ Measures ambient sound in real time and tracks your **noise dose**: how much of 
 
 Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard once per reading, coordinated with a mutex and two condition variables.
 
-![Terminal dashboard in simulation mode: 93.3 dB marked LOUD, daily dose 0.95%, 1h 9m 52s left at recent levels, yellow status LOUD, limit in 1h 9m 52s](docs/screenshots/terminal.png)
+![Terminal dashboard in simulation mode: 92.1 dB marked LOUD, daily dose 1.30%, 1h 0m 37s left at recent levels, yellow status LOUD, limit in 1h 0m 37s](docs/screenshots/terminal.png)
 
 <details>
 <summary>The live dashboard, one frame per second (simulation mode)</summary>
 
-![The dashboard waiting for its first reading, then updating once per reading as the simulated level falls from about 99 dB to 88 dB: the status is red while under an hour is left and turns yellow once more than an hour is left](docs/screenshots/simulation.gif)
+![The dashboard waiting for its first reading, then updating once per reading as the simulated level falls from about 99 dB to 88 dB and rises again to 92 dB: the status stays red while the loud start is under 30 seconds old, then the time left grows as it ages out, and the status turns yellow once more than an hour is left](docs/screenshots/simulation.gif)
 
 </details>
 
