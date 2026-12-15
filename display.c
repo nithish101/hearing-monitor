@@ -230,7 +230,7 @@ void display_dashboard(FILE *out, const DashboardView *view)
     render_bar(out, view->dose);
     fprintf(out, "  %s%s" RESET "\n", dose_color(view->dose), dose_buf);
 
-    /* Time until the dose reaches 100% at the current level */
+    /* Time until the dose reaches 100% at recent levels (LEVEL_HOLD_SECONDS) */
     fputs(CYAN "  ║" RESET "  " DIM "Time Left:" RESET "   ", out);
     if (!view->has_reading) {
         fputs(DIM "--" RESET, out);
@@ -240,7 +240,7 @@ void display_dashboard(FILE *out, const DashboardView *view)
     } else if (view->time_left <= 0.0) {
         fputs(BOLD RED "limit reached" RESET, out);
     } else {
-        fprintf(out, "%s%s" RESET DIM "  at this level" RESET,
+        fprintf(out, "%s%s" RESET DIM "  at recent levels" RESET,
                 time_left_color(view->time_left), time_buf);
     }
     fputs("\n", out);

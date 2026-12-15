@@ -61,6 +61,39 @@ double dose_interval_seconds(double previous, double now, double nominal)
     return gap;
 }
 
+void level_hold_init(LevelHold *hold)
+{
+    hold->head = 0;
+    hold->count = 0;
+}
+
+double level_hold_add(LevelHold *hold, double now, double db)
+{
+    /* Drop quieter readings from the back: the new one outlasts them */
+    while (hold->count > 0) {
+        int back = (hold->head + hold->count - 1) % LEVEL_HOLD_CAPACITY;
+        if (hold->db[back] > db)
+            break;
+        hold->count--;
+    }
+    /* Full only if readings come far faster than once a second */
+    if (hold->count == LEVEL_HOLD_CAPACITY) {
+        hold->head = (hold->head + 1) % LEVEL_HOLD_CAPACITY;
+        hold->count--;
+    }
+    int slot = (hold->head + hold->count) % LEVEL_HOLD_CAPACITY;
+    hold->time[slot] = now;
+    hold->db[slot] = db;
+    hold->count++;
+
+    /* Drop readings from the front that are too old to count */
+    while (hold->count > 1 && !(hold->time[hold->head] > now - LEVEL_HOLD_SECONDS)) {
+        hold->head = (hold->head + 1) % LEVEL_HOLD_CAPACITY;
+        hold->count--;
+    }
+    return hold->db[hold->head];
+}
+
 double dose_countdown_seconds(double seconds)
 {
     if (!(seconds > 0.0) || isinf(seconds))

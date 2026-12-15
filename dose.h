@@ -37,9 +37,10 @@
 #define ALERT_DANGER    80.0f   /* dose ≥ 80% → red danger alert  */
 
 /*
- * The time left at the current level raises an alert of its own, even
- * while the dose so far is low, so a very loud room is flagged straight
- * away rather than once the dose catches up: under four hours is yellow,
+ * The time left at recent levels (the loudest reading of the last
+ * LEVEL_HOLD_SECONDS) raises an alert of its own, even while the dose so
+ * far is low, so a very loud room is flagged straight away rather than
+ * once the dose catches up: under four hours is yellow,
  * under one hour red.  (88 dB allows 4 h and 94 dB allows 1 h.)
  */
 #define ALERT_TIME_LEFT_SECONDS    3600.0
@@ -55,9 +56,9 @@
 typedef enum {
     DOSE_ALERT_WAITING,     /* no reading yet                 → off    */
     DOSE_ALERT_OK,          /* low dose, ≥ 4 h left           → green  */
-    DOSE_ALERT_CAUTION,     /* < 4 h left at this level       → yellow */
+    DOSE_ALERT_CAUTION,     /* < 4 h left at recent levels    → yellow */
     DOSE_ALERT_WARNING,     /* dose ≥ 60%                     → yellow */
-    DOSE_ALERT_SOON,        /* < 1 h left at this level       → red    */
+    DOSE_ALERT_SOON,        /* < 1 h left at recent levels    → red    */
     DOSE_ALERT_DANGER,      /* dose ≥ 80%                     → red    */
     DOSE_ALERT_LIMIT        /* dose_limit_reached()           → red + buzzer */
 } DoseAlert;
@@ -101,6 +102,41 @@ int dose_limit_reached(double dose);
 double dose_seconds_left(double dose, double db);
 
 /*
+ * The time left is worked out from the loudest reading of the last
+ * LEVEL_HOLD_SECONDS, not from the latest one.  A louder reading counts
+ * at once; a quieter one counts only after the loud moment is that old.
+ * Noise that swings by a few dB every second then gives a steady time
+ * left, status and LED instead of one that changes tier every second.
+ */
+#define LEVEL_HOLD_SECONDS      30.0
+#define LEVEL_HOLD_CAPACITY     64      /* readings come once a second */
+
+/*
+ * LevelHold - the loudest reading of the last LEVEL_HOLD_SECONDS
+ *
+ * A queue of readings whose levels fall from front to back: a reading
+ * that a louder, newer one outlasts can never be the loudest again, so
+ * it is dropped.  Each reading is added and removed once.
+ */
+typedef struct {
+    double time[LEVEL_HOLD_CAPACITY];
+    double db[LEVEL_HOLD_CAPACITY];
+    int    head;                        /* index of the front */
+    int    count;
+} LevelHold;
+
+void level_hold_init(LevelHold *hold);
+
+/*
+ * level_hold_add - add a reading and return the loudest level of the
+ *                  readings newer than `now` - LEVEL_HOLD_SECONDS
+ *
+ * @param now  Time of this reading (seconds, monotonic, not decreasing)
+ * @param db   This reading's level
+ */
+double level_hold_add(LevelHold *hold, double now, double db);
+
+/*
  * dose_interval_seconds - how long a reading should count for
  *
  * Readings are nominally `nominal` seconds apart, but the real spacing
@@ -127,14 +163,15 @@ double dose_interval_seconds(double previous, double now, double nominal);
 double dose_countdown_seconds(double seconds);
 
 /*
- * dose_alert - the alert for a dose and the time left at the current level
+ * dose_alert - the alert for a dose and the time left at recent levels
  *
  * The most serious tier that applies wins, in the order of DoseAlert.
  *
  * @param has_reading  0 until the first reading has been processed
  * @param dose         Noise dose in percent
- * @param time_left    Seconds to the limit at the current level, as
- *                     dose_seconds_left() gives it
+ * @param time_left    Seconds to the limit at recent levels, as
+ *                     dose_seconds_left() gives it for the loudest
+ *                     reading of the last LEVEL_HOLD_SECONDS
  */
 DoseAlert dose_alert(int has_reading, double dose, double time_left);
 

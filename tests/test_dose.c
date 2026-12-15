@@ -144,6 +144,76 @@ static void test_one_hour_level(void)
     CHECK(fabs(dose_allowed_seconds(88.0) - ALERT_CAUTION_SECONDS) < 1e-6);
 }
 
+/* The loudest reading of the last 30 s */
+static void test_level_hold(void)
+{
+    LevelHold hold;
+    level_hold_init(&hold);
+
+    CHECK_NEAR(level_hold_add(&hold, 0.0, 85.0), 85.0, 0.0);    /* first reading */
+    CHECK_NEAR(level_hold_add(&hold, 1.0, 85.0), 85.0, 0.0);    /* steady */
+    CHECK_NEAR(level_hold_add(&hold, 2.0, 95.0), 95.0, 0.0);    /* louder: at once */
+    CHECK_NEAR(level_hold_add(&hold, 3.0, 60.0), 95.0, 0.0);    /* quieter: held */
+    CHECK_NEAR(level_hold_add(&hold, 20.0, 90.0), 95.0, 0.0);
+    CHECK_NEAR(level_hold_add(&hold, 31.9, 60.0), 95.0, 0.0);   /* 95 is 29.9 s old */
+    CHECK_NEAR(level_hold_add(&hold, 32.0, 60.0), 90.0, 0.0);   /* 30 s: next loudest */
+    CHECK_NEAR(level_hold_add(&hold, 50.0, 60.0), 60.0, 0.0);   /* 90 is 30 s old */
+
+    /* A long gap leaves only the new reading */
+    CHECK_NEAR(level_hold_add(&hold, 1000.0, 70.0), 70.0, 0.0);
+
+    /* Many readings within the window: stays bounded and correct */
+    level_hold_init(&hold);
+    double got = 0.0;
+    for (int i = 0; i < 1000; i++)
+        got = level_hold_add(&hold, i * 0.01, 100.0 - i * 0.01);   /* falling */
+    CHECK(hold.count <= LEVEL_HOLD_CAPACITY);
+    CHECK(got > 90.0);
+}
+
+/* Steps of a small fixed generator, so the test is the same everywhere */
+static double noise(unsigned *state)
+{
+    *state = *state * 1103515245u + 12345u;
+    return ((*state >> 16) & 0x7fff) / 32767.0 * 2.0 - 1.0;   /* -1 to 1 */
+}
+
+/*
+ * Noise that swings by up to 3 dB every second around a tier boundary
+ * gives a status (and LED) that settles, instead of one that changes
+ * tier every few seconds.  Counted over 30 minutes from a fresh start,
+ * against the same readings used without the hold.
+ */
+static void test_hold_steadies_tier(void)
+{
+    const double centres[] = { 86.0, 88.0, 92.0, 94.0 };
+    for (size_t c = 0; c < sizeof(centres) / sizeof(centres[0]); c++) {
+        unsigned state = 2025;
+        double dose = 0.0;
+        LevelHold hold;
+        level_hold_init(&hold);
+        DoseAlert last_hold = DOSE_ALERT_WAITING, last_raw = DOSE_ALERT_WAITING;
+        int changes_hold = 0, changes_raw = 0;
+
+        for (int second = 0; second < 1800; second++) {
+            double db = centres[c] + 3.0 * noise(&state);
+            dose = dose_add(dose, db, 1.0);
+            double loudest = level_hold_add(&hold, second, db);
+
+            DoseAlert with_hold = dose_alert(1, dose, dose_seconds_left(dose, loudest));
+            DoseAlert raw      = dose_alert(1, dose, dose_seconds_left(dose, db));
+            if (second > 0 && with_hold != last_hold) changes_hold++;
+            if (second > 0 && raw != last_raw)      changes_raw++;
+            last_hold = with_hold;
+            last_raw = raw;
+        }
+        if (changes_hold > 3)
+            fprintf(stderr, "  around %.0f dB: %d tier changes with the hold, %d without\n",
+                    centres[c], changes_hold, changes_raw);
+        CHECK(changes_hold <= 3);
+    }
+}
+
 int main(void)
 {
     test_allowed_time_matches_niosh_table();
@@ -159,5 +229,7 @@ int main(void)
     test_countdown_seconds();
     test_alert_tiers();
     test_one_hour_level();
+    test_level_hold();
+    test_hold_steadies_tier();
     return check_report("test_dose");
 }

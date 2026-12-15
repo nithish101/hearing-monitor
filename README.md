@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/nithish101/hearing-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/nithish101/hearing-monitor/actions/workflows/ci.yml)
 
-Measures ambient sound in real time and tracks your **noise dose**: how much of a day's safe exposure you have used, using the NIOSH recommended exposure limit. It estimates how long you can stay at the current level before reaching 100%, and lights a green, yellow or red LED (plus a buzzer at the limit).
+Measures ambient sound in real time and tracks your **noise dose**: how much of a day's safe exposure you have used, using the NIOSH recommended exposure limit. It estimates how long you can stay at recent levels before reaching 100%, and lights a green, yellow or red LED (plus a buzzer at the limit).
 
 Runs on a Raspberry Pi with an I2S MEMS microphone for live audio capture, or on any POSIX system in simulation mode for development and testing. A multithreaded C program: a producer thread samples audio, a consumer thread computes the dose, and the main thread draws the dashboard once per reading, coordinated with a mutex and two condition variables.
 
-![Terminal dashboard in simulation mode: 93.3 dB marked LOUD, daily dose 0.95%, 1h 9m 52s left at this level, yellow status LOUD, limit in 1h 9m 52s](docs/screenshots/terminal.png)
+![Terminal dashboard in simulation mode: 93.3 dB marked LOUD, daily dose 0.95%, 1h 9m 52s left at recent levels, yellow status LOUD, limit in 1h 9m 52s](docs/screenshots/terminal.png)
 
 <details>
 <summary>The live dashboard, one frame per second (simulation mode)</summary>
@@ -167,7 +167,7 @@ Decibels are logarithmic: every 3 dB doubles the sound energy. The NIOSH recomme
 | 94 dB | 1 hour |
 | 100 dB | 15 minutes |
 
-Each second at level L uses up 1 / T(L) of the day's allowance, where T(L) = 8 h / 2^((L − 85) / 3). The dose is the running total as a percentage, so 100% means the daily limit is reached, and it keeps counting past 100%. Levels below 80 dB are not counted, as in NIOSH dosimeters. "Time left" is how long the current level could continue before the dose reaches 100%.
+Each second at level L uses up 1 / T(L) of the day's allowance, where T(L) = 8 h / 2^((L − 85) / 3). The dose is the running total as a percentage, so 100% means the daily limit is reached, and it keeps counting past 100%. Levels below 80 dB are not counted, as in NIOSH dosimeters. "Time left" is how long the loudest level of the last 30 seconds could continue before the dose reaches 100%. A louder reading counts at once, and a quieter one only once the loud moment is 30 seconds old, so a room whose level swings by a few dB every second gives a steady time left, status and LED instead of one that changes colour every second.
 
 This is a hobby project, not a calibrated dosimeter. The MEMS microphone reading is not A-weighted, and the conversion to dB SPL assumes 0 dBFS ≈ 94 dB SPL, which varies between microphones. Treat the numbers as a guide, not as medical or workplace safety advice.
 
@@ -180,9 +180,9 @@ The LEDs and the dashboard's status line come from the same function (`dose_aler
 | Waiting for the first reading | WAITING | off | off | off | off |
 | Dose 100% or more | LIMIT REACHED | off | off | ON | ON |
 | Dose 80% or more | DANGER | off | off | ON | off |
-| Less than 1 hour left at the current level (above 94 dB from a fresh start) | LOUD — LIMIT IN … | off | off | ON | off |
+| Less than 1 hour left at recent levels (above 94 dB from a fresh start) | LOUD — LIMIT IN … | off | off | ON | off |
 | Dose 60% or more | WARNING | off | ON | off | off |
-| Less than 4 hours left at the current level (above 88 dB from a fresh start) | LOUD — LIMIT IN … | off | ON | off | off |
+| Less than 4 hours left at recent levels (above 88 dB from a fresh start) | LOUD — LIMIT IN … | off | ON | off | off |
 | Anything else | OK | ON | off | off | off |
 
 Time left is compared as the dashboard shows it, rounded up to the second, so the first red frame reads "59m 59s", never "1h 0m 0s". With part of the day's dose already used, the time left runs out sooner, so these tiers start at lower levels. The Daily dose and Time Left rows use the same boundaries, and the dB row marks a printed 94.0 dB and up as VERY LOUD.

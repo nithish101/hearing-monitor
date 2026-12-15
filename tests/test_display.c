@@ -100,7 +100,7 @@ static void test_dashboard_shows_reading(void)
     CHECK(strstr(text, "LOUD") != NULL);
     CHECK(strstr(text, "Daily dose:") != NULL);
     CHECK(strstr(text, "12.3%") != NULL);
-    CHECK(strstr(text, "2h 0m 0s  at this level") != NULL);
+    CHECK(strstr(text, "2h 0m 0s  at recent levels") != NULL);
     CHECK(strstr(text, "Elapsed:     2m 5s") != NULL);
     CHECK(strstr(text, "LOUD — LIMIT IN 2h 0m 0s") != NULL);   /* < 4 h: caution */
 }
@@ -163,7 +163,7 @@ static void test_dashboard_alert_levels(void)
     CHECK(strstr(text, "LIMIT REACHED — TAKE A BREAK") != NULL);
     CHECK(strstr(text, "140.0%") != NULL);
     CHECK(strstr(text, "limit reached") != NULL);
-    CHECK(strstr(text, "at this level") == NULL);   /* nothing left to count down */
+    CHECK(strstr(text, "at recent levels") == NULL);   /* nothing left to count down */
 }
 
 /* A very loud room is flagged at once, before the dose has built up */

@@ -6,8 +6,9 @@
  *
  *   1. The noise dose      — the share of the day's NIOSH allowance used so
  *                            far, as a percentage (see dose.h)
- *   2. Time to the limit   — how long until the dose reaches 100% if the
- *                            current level persists
+ *   2. Time to the limit   — how long until the dose reaches 100% at the
+ *                            loudest level of the last 30 s (LevelHold),
+ *                            so a noisy room gives a steady estimate
  *
  * Each reading counts for the measured time since the previous one
  * (capped, see dose_interval_seconds), so drift in the sampling loop
@@ -36,6 +37,8 @@ void *processing_thread_func(void *arg)
 {
     SharedData *shared = (SharedData *)arg;
     double previous_time = -1.0;        /* no reading yet */
+    LevelHold hold;                     /* loudest recent reading */
+    level_hold_init(&hold);
 
     pthread_mutex_lock(&shared->lock);
 
@@ -54,10 +57,11 @@ void *processing_thread_func(void *arg)
         previous_time = shared->sample_time;
 
         double dose = dose_add(shared->dose, db, seconds);
+        double loudest = level_hold_add(&hold, shared->sample_time, db);
 
         /* Record which reading these results belong to, and wake the display */
         shared_publish_result(shared, (float)db, shared->sample_time,
-                              dose, dose_seconds_left(dose, db));
+                              dose, dose_seconds_left(dose, loudest));
 
         shared->updated = 0;            /* mark sample as consumed */
     }

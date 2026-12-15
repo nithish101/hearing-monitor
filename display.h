@@ -19,7 +19,7 @@ typedef struct {
     int    simulated;     /* 1 in simulation mode, 0 with a microphone   */
     float  db;            /* latest level                                */
     double dose;          /* percent of the daily limit, not capped      */
-    double time_left;     /* seconds to 100% at this level, or INFINITY  */
+    double time_left;     /* seconds to 100% at recent levels, or INFINITY */
     double elapsed;       /* seconds since monitoring started            */
     double reading_age;   /* seconds since the reading shown was taken   */
     const char *notice;   /* warning to keep on screen, or NULL          */

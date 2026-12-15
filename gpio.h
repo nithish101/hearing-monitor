@@ -58,7 +58,7 @@ typedef struct {
  *
  * @param has_reading   0 until the first reading has been processed
  * @param dose_percent  Noise dose in percent of the daily limit
- * @param time_left     Seconds to the limit at the current level
+ * @param time_left     Seconds to the limit at recent levels
  */
 GpioPattern gpio_pattern(int has_reading, double dose_percent, double time_left);
 

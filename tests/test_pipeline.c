@@ -62,7 +62,10 @@ static void test_consumer_accumulates_dose(void)
     CHECK(produce(&shared, 100.0, 1001.5));
     expected = dose_add(expected, 100.0, 1.5);
 
-    /* A quiet reading adds nothing, and time left becomes infinite */
+    /*
+     * A quiet reading adds nothing.  The time left still counts the
+     * 100 dB from a second ago, the loudest reading of the last 30 s.
+     */
     CHECK(produce(&shared, 60.0, 1002.5));
 
     pthread_mutex_lock(&shared.lock);
@@ -71,6 +74,13 @@ static void test_consumer_accumulates_dose(void)
     pthread_mutex_unlock(&shared.lock);
 
     CHECK_NEAR(dose, expected, 1e-9);
+    CHECK_NEAR(time_left, dose_seconds_left(dose, 100.0), 1e-6);
+
+    /* Once the loud readings are 30 s old, only the quiet one counts */
+    CHECK(produce(&shared, 60.0, 1032.5));
+    pthread_mutex_lock(&shared.lock);
+    time_left = shared.time_left;
+    pthread_mutex_unlock(&shared.lock);
     CHECK(isinf(time_left));
 
     /* A loud reading after that predicts the time left at that level */
