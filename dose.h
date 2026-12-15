@@ -37,11 +37,30 @@
 #define ALERT_DANGER    80.0f   /* dose ≥ 80% → red danger alert  */
 
 /*
- * When the time left at the current level drops below this, the status
- * warns even if the dose so far is low, so a very loud room is flagged
- * straight away rather than once the dose catches up.
+ * The time left at the current level raises an alert of its own, even
+ * while the dose so far is low, so a very loud room is flagged straight
+ * away rather than once the dose catches up: under four hours is yellow,
+ * under one hour red.  (88 dB allows 4 h and 94 dB allows 1 h.)
  */
-#define ALERT_TIME_LEFT_SECONDS 3600.0
+#define ALERT_TIME_LEFT_SECONDS    3600.0
+#define ALERT_CAUTION_SECONDS      (4.0 * 3600.0)
+
+/*
+ * DoseAlert - how serious the current state is
+ *
+ * The dashboard's status line, its row colours and the Pi's LEDs all
+ * come from dose_alert(), so they cannot disagree.  Listed from least to
+ * most serious; the colour is what the status line and LEDs show.
+ */
+typedef enum {
+    DOSE_ALERT_WAITING,     /* no reading yet                 → off    */
+    DOSE_ALERT_OK,          /* low dose, ≥ 4 h left           → green  */
+    DOSE_ALERT_CAUTION,     /* < 4 h left at this level       → yellow */
+    DOSE_ALERT_WARNING,     /* dose ≥ 60%                     → yellow */
+    DOSE_ALERT_SOON,        /* < 1 h left at this level       → red    */
+    DOSE_ALERT_DANGER,      /* dose ≥ 80%                     → red    */
+    DOSE_ALERT_LIMIT        /* dose_limit_reached()           → red + buzzer */
+} DoseAlert;
 
 /*
  * dose_allowed_seconds - how long a level can last before the dose
@@ -96,5 +115,27 @@ double dose_seconds_left(double dose, double db);
  * @return          Seconds in [0, 2 × nominal]
  */
 double dose_interval_seconds(double previous, double now, double nominal);
+
+/*
+ * dose_countdown_seconds - the time left as a countdown shows it
+ *
+ * Rounded up to whole seconds, and never below 1 s while time remains,
+ * so a countdown reads "1s" until it has really run out.  Alerts compare
+ * this rounded value, so the first frame under an hour never reads
+ * "1h 0m 0s".  Zero, negative, NaN and INFINITY pass through unchanged.
+ */
+double dose_countdown_seconds(double seconds);
+
+/*
+ * dose_alert - the alert for a dose and the time left at the current level
+ *
+ * The most serious tier that applies wins, in the order of DoseAlert.
+ *
+ * @param has_reading  0 until the first reading has been processed
+ * @param dose         Noise dose in percent
+ * @param time_left    Seconds to the limit at the current level, as
+ *                     dose_seconds_left() gives it
+ */
+DoseAlert dose_alert(int has_reading, double dose, double time_left);
 
 #endif /* DOSE_H */

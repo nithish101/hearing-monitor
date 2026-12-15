@@ -26,12 +26,14 @@
 
 #define BAR_WIDTH   25
 
-/* Level bands for the dB row; LOUD starts where the dose starts counting */
-#define DB_VERY_LOUD   95.0f
+/*
+ * Level bands for the dB row.  LOUD starts where the dose starts
+ * counting (DOSE_THRESHOLD_DB); VERY LOUD starts at 94 dB, the level that
+ * uses up a whole day's allowance in ALERT_TIME_LEFT_SECONDS (1 h), so it
+ * is red exactly when the status line is red for the time left.
+ */
+#define DB_VERY_LOUD   94.0f
 #define DB_MODERATE    70.0f
-
-/* Time Left turns yellow under this many seconds (red under an hour) */
-#define TIME_LEFT_YELLOW_SECONDS  (4.0 * 3600.0)
 
 /* ── Formatting ─────────────────────────────────────────────────────── */
 
@@ -61,9 +63,7 @@ void format_duration(double seconds, char *buf, size_t bufsize)
 
 void format_countdown(double seconds, char *buf, size_t bufsize)
 {
-    if (seconds > 0.0 && !isinf(seconds))
-        seconds = ceil(seconds - 1e-9);
-    format_duration(seconds, buf, bufsize);
+    format_duration(dose_countdown_seconds(seconds), buf, bufsize);
 }
 
 /*
@@ -82,11 +82,13 @@ void format_dose(double dose, char *buf, size_t bufsize)
         snprintf(buf, bufsize, "%.2f%%", floor(dose * 100.0 + 1e-6) / 100.0);
         return;
     }
+    /*
+     * Show 100.0% exactly when dose_limit_reached() says so.  Rounding
+     * already gives 100.0 for a dose within the tolerance while it is
+     * below 1e-7; fmax keeps that true if the tolerance ever grows.
+     */
     double shown = floor(dose * 10.0 + 1e-6) / 10.0;
-    if (shown >= 100.0 && !dose_limit_reached(dose))
-        shown = 99.9;
-    if (dose_limit_reached(dose) && shown < 100.0)
-        shown = 100.0;
+    shown = dose_limit_reached(dose) ? fmax(shown, 100.0) : fmin(shown, 99.9);
     snprintf(buf, bufsize, "%.1f%%", shown);
 }
 
@@ -94,7 +96,7 @@ void format_dose(double dose, char *buf, size_t bufsize)
 
 static const char *dose_color(double dose)
 {
-    if (dose >= ALERT_DANGER)  return RED;
+    if (dose >= ALERT_DANGER || dose_limit_reached(dose)) return RED;
     if (dose >= ALERT_WARNING) return YELLOW;
     return GREEN;
 }
@@ -107,17 +109,22 @@ static const char *db_color(float db)
     return GREEN;
 }
 
-/* Less than an hour to the limit is red, less than four is yellow */
+/*
+ * Less than an hour to the limit is red, less than four is yellow, the
+ * same bands as the status line, compared on the time as it is shown
+ */
 static const char *time_left_color(double seconds)
 {
-    if (seconds < ALERT_TIME_LEFT_SECONDS) return RED;
-    if (seconds < TIME_LEFT_YELLOW_SECONDS) return YELLOW;
+    double shown = dose_countdown_seconds(seconds);
+    if (shown < ALERT_TIME_LEFT_SECONDS) return RED;
+    if (shown < ALERT_CAUTION_SECONDS)   return YELLOW;
     return GREEN;
 }
 
 static void render_bar(FILE *out, double dose)
 {
-    int filled = (int)(dose / 100.0 * BAR_WIDTH);
+    /* Full whenever the limit is reached, as the 100.0% beside it says */
+    int filled = dose_limit_reached(dose) ? BAR_WIDTH : (int)(dose / 100.0 * BAR_WIDTH);
     if (filled > BAR_WIDTH) filled = BAR_WIDTH;
     if (filled < 0) filled = 0;
 
@@ -198,24 +205,31 @@ void display_dashboard(FILE *out, const DashboardView *view)
 
     fputs(BOLD CYAN "  ╠══════════════════════════════════════════════════╣" RESET "\n", out);
 
-    /*
-     * Status: the dose so far sets the alert, but a level that would use
-     * up the rest of the day within the hour is flagged straight away, in
-     * red like the Time Left row.  gpio_pattern() follows the same order.
-     */
+    /* Status: one line for the tier dose_alert() picks, as the LEDs do */
     fputs(CYAN "  ║" RESET "  " DIM "Status:" RESET "  ", out);
-    if (!view->has_reading)
+    switch (dose_alert(view->has_reading, view->dose, view->time_left)) {
+    case DOSE_ALERT_WAITING:
         fputs(DIM "  ⏳  WAITING FOR THE FIRST READING  " RESET, out);
-    else if (dose_limit_reached(view->dose))
+        break;
+    case DOSE_ALERT_LIMIT:
         fputs(BOLD BG_RED WHITE "  🛑  LIMIT REACHED — TAKE A BREAK  " RESET, out);
-    else if (view->dose >= ALERT_DANGER)
+        break;
+    case DOSE_ALERT_DANGER:
         fputs(BOLD RED "  ⛔  DANGER — HIGH EXPOSURE  " RESET, out);
-    else if (view->time_left < ALERT_TIME_LEFT_SECONDS)
+        break;
+    case DOSE_ALERT_SOON:
         fprintf(out, BOLD RED "  ⛔  LOUD — LIMIT IN %s  " RESET, time_buf);
-    else if (view->dose >= ALERT_WARNING)
+        break;
+    case DOSE_ALERT_WARNING:
         fputs(BOLD YELLOW "  ⚠   WARNING — MODERATE EXPOSURE  " RESET, out);
-    else
+        break;
+    case DOSE_ALERT_CAUTION:
+        fprintf(out, BOLD YELLOW "  ⚠   LOUD — LIMIT IN %s  " RESET, time_buf);
+        break;
+    case DOSE_ALERT_OK:
         fputs(BOLD GREEN "  ✅  OK — LOW EXPOSURE SO FAR  " RESET, out);
+        break;
+    }
     fputs("\n", out);
 
     fputs(BOLD CYAN "  ╚══════════════════════════════════════════════════╝" RESET "\n", out);

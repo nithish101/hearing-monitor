@@ -5,7 +5,8 @@
  * Raspberry Pi's GPIO header.  Uses the pigpio library for reliable
  * timing and pin control.
  *
- * On non-Pi builds, all functions compile as no-ops.
+ * Off the Pi, gpio_init, gpio_update and gpio_shutdown are no-ops;
+ * gpio_pattern, which picks the indicators, is built everywhere.
  *
  * Wiring (BCM pin numbering):
  *   GPIO 17 (pin 11) → Green LED  (anode) → 330Ω → GND
@@ -98,18 +99,24 @@ GpioPattern gpio_pattern(int has_reading, double dose_percent, double time_left)
 {
     GpioPattern p = { 0, 0, 0, 0 };
 
-    if (!has_reading)
-        return p;
-
-    if (dose_limit_reached(dose_percent)) {
+    switch (dose_alert(has_reading, dose_percent, time_left)) {
+    case DOSE_ALERT_WAITING:
+        break;
+    case DOSE_ALERT_OK:
+        p.green = 1;
+        break;
+    case DOSE_ALERT_CAUTION:
+    case DOSE_ALERT_WARNING:
+        p.yellow = 1;
+        break;
+    case DOSE_ALERT_SOON:
+    case DOSE_ALERT_DANGER:
+        p.red = 1;
+        break;
+    case DOSE_ALERT_LIMIT:
         p.red = 1;
         p.buzzer = 1;
-    } else if (dose_percent >= ALERT_DANGER || time_left < ALERT_TIME_LEFT_SECONDS) {
-        p.red = 1;
-    } else if (dose_percent >= ALERT_WARNING) {
-        p.yellow = 1;
-    } else {
-        p.green = 1;
+        break;
     }
     return p;
 }

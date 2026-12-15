@@ -60,3 +60,27 @@ double dose_interval_seconds(double previous, double now, double nominal)
         return 2.0 * nominal;
     return gap;
 }
+
+double dose_countdown_seconds(double seconds)
+{
+    if (!(seconds > 0.0) || isinf(seconds))
+        return seconds;
+
+    /* The epsilon keeps 3600.0000000001, a summing artefact, at 3600 */
+    return fmax(1.0, ceil(seconds - 1e-9));
+}
+
+DoseAlert dose_alert(int has_reading, double dose, double time_left)
+{
+    if (!has_reading)
+        return DOSE_ALERT_WAITING;
+
+    double shown = dose_countdown_seconds(time_left);
+
+    if (dose_limit_reached(dose))           return DOSE_ALERT_LIMIT;
+    if (dose >= ALERT_DANGER)               return DOSE_ALERT_DANGER;
+    if (shown < ALERT_TIME_LEFT_SECONDS)    return DOSE_ALERT_SOON;
+    if (dose >= ALERT_WARNING)              return DOSE_ALERT_WARNING;
+    if (shown < ALERT_CAUTION_SECONDS)      return DOSE_ALERT_CAUTION;
+    return DOSE_ALERT_OK;
+}

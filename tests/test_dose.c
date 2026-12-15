@@ -97,6 +97,50 @@ static void test_interval_seconds(void)
     CHECK_NEAR(dose_interval_seconds(10.0, 9.0, 1.0), 0.0, 0.0);     /* clock oddity    */
 }
 
+static void test_countdown_seconds(void)
+{
+    CHECK(dose_countdown_seconds(0.0) == 0.0);
+    CHECK(dose_countdown_seconds(1e-10) == 1.0);       /* never 0 while time is left */
+    CHECK(dose_countdown_seconds(0.3) == 1.0);
+    CHECK(dose_countdown_seconds(59.2) == 60.0);
+    CHECK(dose_countdown_seconds(3600.0) == 3600.0);
+    CHECK(dose_countdown_seconds(3600.0 + 1e-10) == 3600.0);
+    CHECK(isinf(dose_countdown_seconds(INFINITY)));
+}
+
+/* Each tier and each boundary, with the more serious tier winning */
+static void test_alert_tiers(void)
+{
+    CHECK(dose_alert(0, 150.0, 0.0)            == DOSE_ALERT_WAITING);
+    CHECK(dose_alert(1, 10.0, INFINITY)        == DOSE_ALERT_OK);
+    CHECK(dose_alert(1, 10.0, 4.0 * 3600.0)    == DOSE_ALERT_OK);
+    CHECK(dose_alert(1, 10.0, 4.0 * 3600.0 - 1.0) == DOSE_ALERT_CAUTION);
+    CHECK(dose_alert(1, 59.99, 8.0 * 3600.0)   == DOSE_ALERT_OK);
+    CHECK(dose_alert(1, 60.0, 8.0 * 3600.0)    == DOSE_ALERT_WARNING);
+    CHECK(dose_alert(1, 60.0, 2.0 * 3600.0)    == DOSE_ALERT_WARNING);  /* dose outranks */
+    CHECK(dose_alert(1, 10.0, 3600.0)          == DOSE_ALERT_CAUTION);
+    CHECK(dose_alert(1, 10.0, 3599.0)          == DOSE_ALERT_SOON);
+    CHECK(dose_alert(1, 70.0, 3599.0)          == DOSE_ALERT_SOON);     /* time outranks */
+    CHECK(dose_alert(1, 79.99, 8.0 * 3600.0)   == DOSE_ALERT_WARNING);
+    CHECK(dose_alert(1, 80.0, 8.0 * 3600.0)    == DOSE_ALERT_DANGER);
+    CHECK(dose_alert(1, 80.0, 60.0)            == DOSE_ALERT_DANGER);
+    CHECK(dose_alert(1, 100.0 - 5e-10, 0.0)    == DOSE_ALERT_LIMIT);
+    CHECK(dose_alert(1, 150.0, 0.0)            == DOSE_ALERT_LIMIT);
+
+    /*
+     * 3599.4 s shows as "1h 0m 0s", so it is not yet "under an hour";
+     * the tier follows the time as shown.
+     */
+    CHECK(dose_alert(1, 10.0, 3599.4)          == DOSE_ALERT_CAUTION);
+}
+
+/* VERY LOUD on the dashboard starts at the level that allows one hour */
+static void test_one_hour_level(void)
+{
+    CHECK(fabs(dose_allowed_seconds(94.0) - ALERT_TIME_LEFT_SECONDS) < 1e-6);
+    CHECK(fabs(dose_allowed_seconds(88.0) - ALERT_CAUTION_SECONDS) < 1e-6);
+}
+
 int main(void)
 {
     test_allowed_time_matches_niosh_table();
@@ -109,5 +153,8 @@ int main(void)
     test_seconds_left();
     test_seconds_left_agrees_with_dose_add();
     test_interval_seconds();
+    test_countdown_seconds();
+    test_alert_tiers();
+    test_one_hour_level();
     return check_report("test_dose");
 }

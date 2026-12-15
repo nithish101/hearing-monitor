@@ -2,8 +2,9 @@
  * gpio.h - GPIO hardware control interface (Raspberry Pi)
  *
  * Provides initialization, shutdown, and LED/buzzer control functions
- * for the physical indicator hardware.  On non-Pi builds these are
- * compiled as no-ops so the rest of the codebase doesn't need guards.
+ * for the physical indicator hardware.  Off the Pi, gpio_init,
+ * gpio_update and gpio_shutdown are no-ops, so the rest of the code
+ * needs no guards; gpio_pattern is built on every platform.
  */
 
 #ifndef GPIO_H
@@ -43,14 +44,15 @@ typedef struct {
 /*
  * gpio_pattern - choose the indicators for the dashboard's current state
  *
- * The LEDs follow the same rules as the dashboard's status line, so a Pi
- * running without a screen warns as early as the screen does:
+ * Both this and the dashboard's status line come from dose_alert(), so
+ * a Pi running without a screen warns exactly as the screen does.  The
+ * first row that applies wins:
  *
- *   no reading yet                         → everything off
- *   dose < 60% and > 1 h left at the level → green
- *   dose 60–79%                            → yellow
- *   dose 80–99%, or < 1 h left at the level → red
- *   dose ≥ 100% (dose_limit_reached)       → red + buzzer
+ *   no reading yet                                → everything off
+ *   dose ≥ 100% (dose_limit_reached)              → red + buzzer
+ *   dose ≥ 80%, or < 1 h left at the level        → red
+ *   dose ≥ 60%, or < 4 h left at the level        → yellow
+ *   otherwise                                     → green
  *
  * Built on every platform, so it can be tested without a Pi.
  *

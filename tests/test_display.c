@@ -9,10 +9,11 @@
 
 #include "../display.h"
 #include "../dose.h"
+#include "../gpio.h"
 #include "check.h"
 
-/* Render a view and return its text without ANSI escape sequences */
-static void render(const DashboardView *view, char *text, size_t size)
+/* Render a view and return its text, with ANSI escape sequences or without */
+static void render_raw(const DashboardView *view, char *text, size_t size, int keep_ansi)
 {
     FILE *out = tmpfile();
     CHECK(out != NULL);
@@ -27,7 +28,7 @@ static void render(const DashboardView *view, char *text, size_t size)
     size_t n = 0;
     int c;
     while ((c = fgetc(out)) != EOF && n + 1 < size) {
-        if (c == '\033') {
+        if (c == '\033' && !keep_ansi) {
             /* Skip "ESC [ params letter" */
             while ((c = fgetc(out)) != EOF && !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')))
                 ;
@@ -37,6 +38,11 @@ static void render(const DashboardView *view, char *text, size_t size)
     }
     text[n] = '\0';
     fclose(out);
+}
+
+static void render(const DashboardView *view, char *text, size_t size)
+{
+    render_raw(view, text, size, 0);
 }
 
 static DashboardView sample_view(void)
@@ -96,7 +102,18 @@ static void test_dashboard_shows_reading(void)
     CHECK(strstr(text, "12.3%") != NULL);
     CHECK(strstr(text, "2h 0m 0s  at this level") != NULL);
     CHECK(strstr(text, "Elapsed:     2m 5s") != NULL);
+    CHECK(strstr(text, "LOUD — LIMIT IN 2h 0m 0s") != NULL);   /* < 4 h: caution */
+}
+
+static void test_dashboard_ok(void)
+{
+    char text[8192];
+    DashboardView view = sample_view();
+    view.db = 84.0f;
+    view.time_left = dose_seconds_left(view.dose, 84.0);
+    render(&view, text, sizeof(text));
     CHECK(strstr(text, "OK — LOW EXPOSURE SO FAR") != NULL);
+    CHECK(strstr(text, "LIMIT IN") == NULL);
 }
 
 static void test_dashboard_before_first_reading(void)
@@ -235,7 +252,8 @@ static void test_layout_fits_the_box(void)
 {
     struct { int has_reading; double dose; double time_left; float db; double age; } cases[] = {
         { 0,   0.0, INFINITY,              0.0f,  0.0 },   /* waiting      */
-        { 1,  12.3, 2.0 * 3600.0,         91.0f,  0.0 },   /* OK           */
+        { 1,  12.3, 9.0 * 3600.0,         84.0f,  0.0 },   /* OK           */
+        { 1,  12.3, 3.0 * 3600.0 + 3599.0, 89.0f, 0.0 },   /* loud, < 4 h  */
         { 1,   1.0, 59.0 * 60.0 + 59.0,  105.0f,  0.0 },   /* loud, < 1 h  */
         { 1,  65.0, 3.0 * 3600.0,         88.0f,  0.0 },   /* warning      */
         { 1,  85.0, 1800.0,               99.0f,  0.0 },   /* danger       */
@@ -310,6 +328,8 @@ static void test_format_countdown(void)
     format_countdown(0.3, buf, sizeof(buf));     CHECK(strcmp(buf, "1s") == 0);
     format_countdown(1.0, buf, sizeof(buf));     CHECK(strcmp(buf, "1s") == 0);
     format_countdown(59.2, buf, sizeof(buf));    CHECK(strcmp(buf, "1m 0s") == 0);
+    format_countdown(1e-10, buf, sizeof(buf));   CHECK(strcmp(buf, "1s") == 0);
+    format_countdown(3599.2, buf, sizeof(buf));  CHECK(strcmp(buf, "1h 0m 0s") == 0);
     format_countdown(INFINITY, buf, sizeof(buf)); CHECK(strcmp(buf, "∞") == 0);
 }
 
@@ -340,6 +360,8 @@ static void test_textbook_day_reaches_the_limit(void)
         CHECK(strstr(text, "limit reached") != NULL);
         CHECK(strstr(text, "100.0%") != NULL);
         CHECK(strstr(text, "DANGER") == NULL);
+        CHECK(strstr(text, "█████████████████████████") != NULL);   /* full bar */
+        CHECK(strstr(text, "░") == NULL);
     }
 
     /* Just under the tolerance is not the limit, and never reads as 100% */
@@ -348,11 +370,81 @@ static void test_textbook_day_reaches_the_limit(void)
     CHECK(strcmp(buf, "99.9%") == 0);
 }
 
+/* Which colour the status line is drawn in: 'R'ed, 'Y'ellow, 'G'reen, 'O'ff */
+static char status_colour(const DashboardView *view)
+{
+    static char text[8192];
+    render_raw(view, text, sizeof(text), 1);
+    const char *line = strstr(text, "Status:");
+    if (!line)
+        return '?';
+    const char *end = strchr(line, '\n');
+    size_t len = end ? (size_t)(end - line) : strlen(line);
+    char buf[512];
+    if (len >= sizeof(buf))
+        len = sizeof(buf) - 1;
+    memcpy(buf, line, len);
+    buf[len] = '\0';
+    if (strstr(buf, "\033[31m") || strstr(buf, "\033[41m")) return 'R';
+    if (strstr(buf, "\033[33m")) return 'Y';
+    if (strstr(buf, "\033[32m")) return 'G';
+    return 'O';
+}
+
+static char led_colour(GpioPattern p)
+{
+    if (p.red)    return 'R';
+    if (p.yellow) return 'Y';
+    if (p.green)  return 'G';
+    return 'O';
+}
+
+/*
+ * The status line and the LEDs agree over a grid of doses and times left,
+ * including every tier boundary, so a Pi without a screen warns exactly
+ * as the screen does.  The buzzer sounds only with LIMIT REACHED.
+ */
+static void test_status_matches_leds(void)
+{
+    const double doses[] = {
+        0.0, 30.0, 59.99, 60.0, 70.0, 79.99, 80.0, 90.0,
+        99.9999999, 100.0 - 5e-10, 100.0, 150.0,
+    };
+    const double lefts[] = {
+        INFINITY, 8.0 * 3600.0, 4.0 * 3600.0 + 0.5, 4.0 * 3600.0, 4.0 * 3600.0 - 0.5,
+        3600.4, 3600.0, 3599.6, 3599.0, 1800.0, 1.0, 0.5, 1e-10, 0.0,
+    };
+    char text[8192];
+    int mismatches = 0;
+
+    for (int has = 0; has <= 1; has++)
+        for (size_t d = 0; d < sizeof(doses) / sizeof(doses[0]); d++)
+            for (size_t t = 0; t < sizeof(lefts) / sizeof(lefts[0]); t++) {
+                DashboardView view = sample_view();
+                view.has_reading = has;
+                view.dose = doses[d];
+                view.time_left = lefts[t];
+
+                GpioPattern p = gpio_pattern(has, doses[d], lefts[t]);
+                char screen = status_colour(&view);
+                render(&view, text, sizeof(text));
+                int limit_shown = strstr(text, "LIMIT REACHED") != NULL;
+
+                if (screen != led_colour(p) || limit_shown != p.buzzer) {
+                    if (mismatches++ < 5)
+                        fprintf(stderr, "  has=%d dose=%.10g left=%g: screen %c, LEDs %c, buzzer %d\n",
+                                has, doses[d], lefts[t], screen, led_colour(p), p.buzzer);
+                }
+            }
+    CHECK(mismatches == 0);
+}
+
 int main(void)
 {
     test_format_duration();
     test_format_dose();
     test_dashboard_shows_reading();
+    test_dashboard_ok();
     test_dashboard_before_first_reading();
     test_dashboard_quiet_level();
     test_dashboard_alert_levels();
@@ -364,5 +456,6 @@ int main(void)
     test_notice_stays_visible();
     test_format_countdown();
     test_textbook_day_reaches_the_limit();
+    test_status_matches_leds();
     return check_report("test_display");
 }
