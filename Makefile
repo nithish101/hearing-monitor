@@ -70,7 +70,7 @@ $(TEST_DIR)/test_gpio: tests/test_gpio.c gpio.c dose.c gpio.h dose.h shared.h te
 $(TEST_DIR)/test_display: tests/test_display.c display.c dose.c gpio.c display.h dose.h gpio.h \
                           shared.h tests/check.h
 $(TEST_DIR)/test_level: tests/test_level.c audio.c sim.c shared.c $(HEADERS) tests/check.h
-$(TEST_DIR)/test_pipeline: tests/test_pipeline.c processing.c audio.c sim.c dose.c shared.c \
+$(TEST_DIR)/test_pipeline: tests/test_pipeline.c processing.c audio.c sim.c dose.c gpio.c shared.c \
                            $(HEADERS) tests/check.h
 
 $(TEST_DIR)/%:

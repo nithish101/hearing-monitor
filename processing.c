@@ -29,6 +29,7 @@
  */
 
 #include "dose.h"
+#include "gpio.h"
 #include "processing.h"
 
 /* ── Thread Entry Point ─────────────────────────────────────────────── */
@@ -58,12 +59,23 @@ void *processing_thread_func(void *arg)
 
         double dose = dose_add(shared->dose, db, seconds);
         double loudest = level_hold_add(&hold, shared->sample_time, db);
+        double time_left = dose_seconds_left(dose, loudest);
 
         /* Record which reading these results belong to, and wake the display */
         shared_publish_result(shared, (float)db, shared->sample_time,
-                              dose, dose_seconds_left(dose, loudest));
+                              dose, time_left);
 
         shared->updated = 0;            /* mark sample as consumed */
+
+        /*
+         * The LEDs and buzzer are driven here, once per reading, and not by
+         * the display loop: a terminal or pipe that stops reading blocks
+         * the dashboard's writes, and must not freeze the indicators while
+         * the dose keeps rising.
+         */
+        pthread_mutex_unlock(&shared->lock);
+        gpio_update(1, dose, time_left);
+        pthread_mutex_lock(&shared->lock);
     }
 
     pthread_mutex_unlock(&shared->lock);

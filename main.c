@@ -72,6 +72,14 @@ static sigset_t stop_signals;
 static int signal_thread_done = 0;
 
 /*
+ * The main thread, which draws the dashboard.  A stop signal also sends
+ * it SIGUSR1, which only it accepts, so a dashboard write that is stuck
+ * on a terminal or pipe that stopped reading fails with EINTR and the
+ * shutdown goes ahead.
+ */
+static pthread_t main_thread;
+
+/*
  * A handler that does nothing.  The signals are blocked, so it never
  * runs, but installing it means a signal that the shell set to "ignore"
  * (as it does for a background job's SIGINT) is still delivered.
@@ -115,10 +123,20 @@ static void *signal_thread_func(void *arg)
             return NULL;
 
         double now = monotonic_seconds();
-        if (first_stop < 0.0) {
+        int first = first_stop < 0.0;
+        if (first) {
             first_stop = now;
             shared_stop(&shared, 0);
-        } else if (now - first_stop >= FORCE_EXIT_AFTER_SECONDS) {
+        }
+        /*
+         * Every stop signal pokes main, in case its write got stuck just
+         * after an earlier poke.
+         */
+        pthread_kill(main_thread, SIGUSR1);
+        if (first)
+            continue;
+
+        if (now - first_stop >= FORCE_EXIT_AFTER_SECONDS) {
             _exit(128 + sig);
         } else if (now - first_stop >= SAME_REQUEST_SECONDS && !hinted) {
             /*
@@ -154,6 +172,17 @@ static void block_stop_signals(void)
     /* Blocked before the handler goes in, so no signal can slip between */
     pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
 
+    /*
+     * SIGUSR1 is blocked here too, so every thread inherits it blocked;
+     * main unblocks it for itself once the other threads exist.  Its
+     * handler does nothing and has no SA_RESTART, so it interrupts a
+     * blocked write instead of resuming it.
+     */
+    sigset_t wake;
+    sigemptyset(&wake);
+    sigaddset(&wake, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &wake, NULL);
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = ignore_signal;
@@ -161,6 +190,7 @@ static void block_stop_signals(void)
     sigaction(SIGINT,  &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGHUP,  &sa, NULL);
+    sigaction(SIGUSR1, &sa, NULL);
 
     /*
      * A closed output (`| head`, a dead `tee`) must not kill the program
@@ -187,6 +217,22 @@ static void stop_signal_thread(pthread_t tid)
     pthread_join(tid, NULL);
 }
 
+/*
+ * allow_stop_signals - once the signal thread has gone, let a stop
+ * signal end the program the ordinary way
+ *
+ * Only the final summary runs after this, with the LEDs already off.  If
+ * the terminal still is not reading, the summary's write blocks, and
+ * Ctrl-C must still work.
+ */
+static void allow_stop_signals(void)
+{
+    signal(SIGINT,  SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGHUP,  SIG_DFL);
+    pthread_sigmask(SIG_UNBLOCK, &stop_signals, NULL);
+}
+
 /* ── Main ───────────────────────────────────────────────────────────── */
 
 int main(void)
@@ -199,6 +245,7 @@ int main(void)
      * the signal thread ever takes a stop signal.
      */
     block_stop_signals();
+    main_thread = pthread_self();
 
     /* ── Check options before anything starts ────────────────────── */
 #ifndef RASPBERRY_PI
@@ -254,6 +301,12 @@ int main(void)
         return 1;
     }
 
+    /* Only main takes SIGUSR1, so only its writes are interrupted */
+    sigset_t wake;
+    sigemptyset(&wake);
+    sigaddset(&wake, SIGUSR1);
+    pthread_sigmask(SIG_UNBLOCK, &wake, NULL);
+
     fputs(HIDE_CURSOR, stdout);
 
     /* ── Display loop (runs on main thread) ──────────────────────── */
@@ -293,14 +346,23 @@ int main(void)
         errno = 0;
         display_dashboard(stdout, &view);
         if (ferror(stdout)) {
+            int err = errno ? errno : EIO;
+            pthread_mutex_lock(&shared.lock);
+            running = shared.running;
+            pthread_mutex_unlock(&shared.lock);
+
+            if (!running && err == EINTR) {
+                /* A stop signal cut short a write that was stuck */
+                clearerr(stdout);
+                break;
+            }
             /* Nobody can see the dashboard any more: stop as for Ctrl-C */
-            output_error = errno ? errno : EIO;
+            output_error = err;
             shared_stop(&shared, 0);
             break;
         }
 
-        /* ── Drive GPIO indicators ───────────────────────────────── */
-        gpio_update(view.has_reading, view.dose, view.time_left);
+        /* The LEDs and buzzer are driven by the consumer (processing.c) */
 
         shown = snap.processed;
         if (!wait_for_result(&shared, shown, DISPLAY_MAX_WAIT_US))
@@ -325,6 +387,7 @@ int main(void)
 
     gpio_shutdown();
 
+    allow_stop_signals();
     display_summary(stdout, measured, final_dose, elapsed);
 
     if (failed) {

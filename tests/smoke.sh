@@ -4,7 +4,8 @@
 # Checks that SIGINT, SIGTERM and SIGHUP each end the program cleanly
 # (exit status 0, summary printed) and quickly (within 100 ms), that a
 # SIGTERM and SIGHUP sent together still give a clean stop, that a closed
-# output (`| head`) stops it cleanly too, and, for the
+# output (`| head`) stops it cleanly too, that SIGINT still works while
+# nothing reads the output (Linux only), and, for the
 # simulation build, that a mistyped HEARING_MONITOR_SEED is refused.
 #
 # Each signal is sent after a random delay, so a slow stop cannot hide by
@@ -44,6 +45,9 @@ stop_with "SIGTERM and SIGHUP together" TERM HUP
 
 # Output piped into something that exits must stop it cleanly, not kill it
 perl "$HERE/closed_output.pl" "$BIN" || status=1
+
+# Output that nothing reads any more must not stop Ctrl-C from working
+perl "$HERE/stalled_output.pl" "$LIMIT_MS" "$BIN" || status=1
 
 # A mistyped seed must stop the program with status 2 before it starts
 if [ "$MODE" = sim ]; then
