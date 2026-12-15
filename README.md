@@ -111,9 +111,14 @@ make smoke                  # start the program and stop it with SIGINT, SIGTERM
 make pi-check               # build the Pi version without a Pi (needs libasound2-dev)
 ```
 
-The tests check the dose model against the published NIOSH table, the dashboard text and layout for each alert level, the simulated levels, the dB conversion, and the producer and consumer threads running together, including that a shutdown wakes them at once. `make smoke` checks that the real program stops cleanly within half a second on each stop signal.
+The tests check the dose model against the published NIOSH table, every alert tier and its boundaries, that the status line and the LEDs agree over a grid of doses and times left, the dashboard text and layout in each state, the simulated levels, the dB conversion, and the producer and consumer threads running together, including that a shutdown wakes them at once. `make smoke` starts the real program and checks that SIGINT, SIGTERM and SIGHUP (and SIGTERM and SIGHUP sent together) each stop it cleanly within 150 ms, sent after a random delay, and that a mistyped `HEARING_MONITOR_SEED` is refused.
 
-CI runs on every push and pull request: the build and tests with gcc and clang on Linux and with clang on macOS, the tests under ThreadSanitizer (gcc), the smoke test, and a Pi build that must exit with an error when no microphone is present and must run its capture loop against ALSA's silent `null` device.
+CI runs on every push and pull request: the build, tests and smoke test with gcc and clang on Linux and with clang on macOS, and the tests under ThreadSanitizer (gcc). It also builds the Pi version against real ALSA and a pigpio stand-in (`tests/stubs/`), then checks that it:
+
+- exits with an error within 300 ms when no microphone is present;
+- refuses a device that cannot give 16-bit mono (`tests/alsa/stereo-only.asoundrc`);
+- runs its capture loop against ALSA's silent `null` device;
+- still stops on each signal when the pigpio stand-in starts a helper thread, as the real library does.
 
 ## Running
 
@@ -136,17 +141,18 @@ Press `Ctrl-C` (or send `SIGTERM`, or close the terminal) to stop. The program w
 | Variable | Effect |
 |----------|--------|
 | `HEARING_MONITOR_DEVICE` | ALSA capture device on the Pi (default `plughw:0,0`). Use a `plughw:N,0` device: it converts to the 16-bit mono the program reads, and a raw `hw:` device is refused |
-| `HEARING_MONITOR_SEED` | Fixed seed for the simulation (a whole number from 1 to 4294967295), so every run shows the same levels; any other value stops the program with an error |
+| `HEARING_MONITOR_SEED` | Fixed seed for the simulation (a whole number from 1 to 4294967295), so every run shows the same levels. Unset or empty means a different run each time; any other value stops the program with an error |
 
 ## How It Works
 
-Three threads run concurrently:
+Four threads run concurrently:
 
 1. **Audio thread** (producer) — samples the microphone (or generates simulated values) at 1 Hz, writes the dB level and the time of the reading to a shared buffer, and signals a condition variable.
 2. **Processing thread** (consumer) — sleeps on the condition variable until a new sample arrives, adds the dose for the time since the previous reading, and estimates the time left until 100%.
-3. **Main thread** — refreshes a terminal dashboard every second and drives the GPIO indicators (green/yellow/red LED, buzzer at the limit).
+3. **Main thread** — redraws the terminal dashboard as soon as each reading has been processed (about once a second) and drives the GPIO indicators (green/yellow/red LED, buzzer at the limit).
+4. **Signal thread** — waits for SIGINT, SIGTERM or SIGHUP and starts the shutdown (see below).
 
-All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and a shutdown broadcasts on the same condition variable, so every thread stops within milliseconds of Ctrl-C. Stop signals are blocked in every thread and collected by a small fourth thread with `sigwait`, so no code runs inside a signal handler (locking a mutex there can deadlock); that thread starts the same shutdown a failing worker does. Timed waits use the monotonic clock, so changing the system time cannot stall or spin them.
+All access to shared state is protected by a single pthread mutex. The audio thread sets an `updated` flag when it writes a new sample; the processing thread only computes when it sees this flag, preventing the same sample from being counted twice. The consumer waits with `pthread_cond_wait` instead of polling, and a shutdown broadcasts on the same condition variable, so every thread stops within milliseconds of Ctrl-C. Stop signals are blocked first thing in `main`, before pigpio starts helper threads of its own, so every thread inherits the mask and only the signal thread collects them, with `sigwait`. No code runs inside a signal handler (locking a mutex there can deadlock), and the signal thread starts the same shutdown a failing worker does. A second signal at least two seconds after the first forces an exit, in case a shutdown hangs; signals sent together count as one. Timed waits use the monotonic clock, so changing the system time cannot stall or spin them.
 
 ### The noise-dose model
 
@@ -195,11 +201,12 @@ Time left is compared as the dashboard shows it, rounded up to the second, so th
 ├── display.h
 ├── sim.c             Simulated sound levels with a seeded random generator
 ├── sim.h
-├── gpio.c            LED and buzzer control (pigpio on Pi, no-ops otherwise)
+├── gpio.c            Which indicators to light, and LED and buzzer control (pigpio on Pi)
 ├── gpio.h
 ├── shared.c          Thread start-up and shutdown, publishing readings, clock-safe waits
 ├── shared.h          Shared data, condition variable, constants, pin assignments
-├── tests/            Unit and thread tests (test_*.c), smoke.sh, a check helper and a pigpio stand-in
+├── tests/            Unit and thread tests (test_*.c), smoke.sh, a check helper,
+│                     a pigpio stand-in (stubs/) and a stereo-only ALSA device (alsa/)
 ├── docs/             Dashboard screenshot and GIF, and the scripts that render them
 ├── .github/workflows/ci.yml
 ├── Makefile
