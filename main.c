@@ -88,6 +88,9 @@ static void ignore_signal(int sig)
  */
 #define FORCE_EXIT_AFTER_SECONDS  2.0
 
+/* A second signal this soon after the first was sent with it */
+#define SAME_REQUEST_SECONDS      0.3
+
 /*
  * signal_thread_func - turn the first stop signal into shared_stop()
  *
@@ -97,6 +100,7 @@ static void *signal_thread_func(void *arg)
 {
     (void)arg;
     double first_stop = -1.0;   /* monotonic time of the first signal */
+    int hinted = 0;             /* the "still stopping" hint was shown */
 
     while (1) {
         int sig;
@@ -109,11 +113,24 @@ static void *signal_thread_func(void *arg)
         if (done)
             return NULL;
 
+        double now = monotonic_seconds();
         if (first_stop < 0.0) {
-            first_stop = monotonic_seconds();
+            first_stop = now;
             shared_stop(&shared, 0);
-        } else if (monotonic_seconds() - first_stop >= FORCE_EXIT_AFTER_SECONDS) {
+        } else if (now - first_stop >= FORCE_EXIT_AFTER_SECONDS) {
             _exit(128 + sig);
+        } else if (now - first_stop >= SAME_REQUEST_SECONDS && !hinted) {
+            /*
+             * Someone pressed Ctrl-C again while the shutdown is still
+             * running: say what a later press will do.  Signals sent
+             * together arrive sooner than this and print nothing.
+             */
+            static const char hint[] =
+                "\nStill stopping. If it does not finish, press Ctrl-C again "
+                "in a couple of seconds to force quit.\n";
+            ssize_t ignored = write(STDERR_FILENO, hint, sizeof(hint) - 1);
+            (void)ignored;
+            hinted = 1;
         }
     }
 }
