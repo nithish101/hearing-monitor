@@ -30,10 +30,12 @@
  * Level bands for the dB row, compared on the level as it is shown
  * (rounded down to 0.1 dB), so one printed number always gets one label.
  * LOUD starts where the dose starts counting (DOSE_THRESHOLD_DB).  VERY
- * LOUD is anything above 94 dB, the level that uses up a whole day's
- * allowance in exactly ALERT_TIME_LEFT_SECONDS (1 h): from a fresh start
- * it is red exactly when the status line is red for the time left.  With
- * dose already used, the status turns red at lower levels too.
+ * LOUD starts at a printed 94.0 dB, the level that uses up a whole day's
+ * allowance in ALERT_TIME_LEFT_SECONDS (1 h).  From a fresh start at a
+ * steady level it is red when the status line is red for the time left,
+ * except between a raw 93.9999 and 94.0012 dB, where the dB row turns red
+ * a moment early.  With dose already used, the status turns red at lower
+ * levels too.
  */
 #define DB_VERY_LOUD   94.0
 #define DB_MODERATE    70.0
@@ -151,12 +153,19 @@ static double shown_db(float db)
     return floor((double)db * 10.0 + 1e-3) / 10.0;
 }
 
+/* The band a printed level falls in: the number's colour and its label */
+typedef struct {
+    const char *color;
+    const char *label;
+} DbBand;
+
 /* Levels that add to the dose are at least yellow */
-static const char *db_color(double shown)
+static DbBand db_band(double shown)
 {
-    if (shown > DB_VERY_LOUD)      return RED;
-    if (shown >= DOSE_THRESHOLD_DB) return YELLOW;
-    return GREEN;
+    if (shown >= DB_VERY_LOUD)      return (DbBand){ RED,    RED "🔴 VERY LOUD" };
+    if (shown >= DOSE_THRESHOLD_DB) return (DbBand){ YELLOW, YELLOW "🟡 LOUD" };
+    if (shown >= DB_MODERATE)       return (DbBand){ GREEN,  GREEN "🟢 MODERATE" };
+    return (DbBand){ GREEN, DIM "🔵 QUIET" };
 }
 
 static void render_bar(FILE *out, double dose)
@@ -203,12 +212,9 @@ void display_dashboard(FILE *out, const DashboardView *view)
         fputs(CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    " DIM "waiting for the first reading…" RESET "\n", out);
     } else {
         double db = shown_db(view->db);
-        fprintf(out, CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    %s%5.1f dB" RESET,
-                db_color(db), db);
-        if (db > DB_VERY_LOUD)                fputs("   " RED "🔴 VERY LOUD" RESET, out);
-        else if (db >= DOSE_THRESHOLD_DB)     fputs("   " YELLOW "🟡 LOUD" RESET, out);
-        else if (db >= DB_MODERATE)           fputs("   " GREEN "🟢 MODERATE" RESET, out);
-        else                                  fputs("   " DIM "🔵 QUIET" RESET, out);
+        DbBand band = db_band(db);
+        fprintf(out, CYAN "  ║" RESET "  " DIM "dB Level:" RESET "    %s%5.1f dB" RESET "   %s" RESET,
+                band.color, db, band.label);
         fputs("\n", out);
 
         /* On its own row, so the dB row stays inside the box */

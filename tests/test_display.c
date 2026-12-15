@@ -482,57 +482,97 @@ static void test_rows_match_tiers(void)
 }
 
 /*
+ * The colour code just before `needle` in `line`: 'R'ed, 'Y'ellow,
+ * 'G'reen, 'D'im, or '?' for anything else.  Checking each coloured part
+ * of a row on its own means one part cannot hide another's colour.
+ */
+static char colour_before(const char *line, const char *needle)
+{
+    const char *at = strstr(line, needle);
+    if (!at || at - line < 4)
+        return '?';
+    if (strncmp(at - 5, "\033[31m", 5) == 0) return 'R';
+    if (strncmp(at - 5, "\033[33m", 5) == 0) return 'Y';
+    if (strncmp(at - 5, "\033[32m", 5) == 0) return 'G';
+    if (strncmp(at - 4, "\033[2m", 4) == 0)  return 'D';
+    return '?';
+}
+
+/* The dB row of a view, with its colour codes */
+static void db_row(const DashboardView *view, char *line, size_t size)
+{
+    static char text[8192];
+    render_raw(view, text, sizeof(text), 1);
+    const char *row = strstr(text, "dB Level:");
+    size_t len = row ? strcspn(row, "\n") : 0;
+    if (len >= size)
+        len = size - 1;
+    memcpy(line, row ? row : "", len);
+    line[len] = '\0';
+}
+
+/*
  * The dB row picks its label from the level as printed, so one number
- * never gets two labels; VERY LOUD is anything above 94 dB.
+ * never gets two labels; VERY LOUD starts at a printed 94.0 dB.  The
+ * number and the label are each checked for their own colour.
  */
 static void test_db_row(void)
 {
-    const struct { float db; const char *shown; const char *label; char colour; } cases[] = {
-        { 69.96f, " 69.9 dB", "QUIET",     'G' },
-        { 70.0f,  " 70.0 dB", "MODERATE",  'G' },
-        { 79.96f, " 79.9 dB", "MODERATE",  'G' },
-        { 80.0f,  " 80.0 dB", "LOUD",      'Y' },
-        { 93.96f, " 93.9 dB", "LOUD",      'Y' },
-        { 94.0f,  " 94.0 dB", "LOUD",      'Y' },
-        { 94.04f, " 94.0 dB", "LOUD",      'Y' },
-        { 94.1f,  " 94.1 dB", "VERY LOUD", 'R' },
-        { 101.0f, "101.0 dB", "VERY LOUD", 'R' },
+    const struct {
+        float db; const char *shown; const char *emoji; const char *label;
+        char number, label_colour;
+    } cases[] = {
+        { 69.96f, " 69.9 dB", "🔵", "QUIET",     'G', 'D' },
+        { 70.0f,  " 70.0 dB", "🟢", "MODERATE",  'G', 'G' },
+        { 79.96f, " 79.9 dB", "🟢", "MODERATE",  'G', 'G' },
+        { 80.0f,  " 80.0 dB", "🟡", "LOUD",      'Y', 'Y' },
+        { 93.96f, " 93.9 dB", "🟡", "LOUD",      'Y', 'Y' },
+        { 94.0f,  " 94.0 dB", "🔴", "VERY LOUD", 'R', 'R' },
+        { 94.04f, " 94.0 dB", "🔴", "VERY LOUD", 'R', 'R' },
+        { 101.0f, "101.0 dB", "🔴", "VERY LOUD", 'R', 'R' },
     };
-    char text[8192];
+    char line[512];
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         DashboardView view = sample_view();
         view.db = cases[i].db;
-        render(&view, text, sizeof(text));
-        const char *row = strstr(text, "dB Level:");
-        CHECK(row != NULL);
-        if (!row)
-            continue;
-        char line[256];
-        size_t len = strcspn(row, "\n");
-        if (len >= sizeof(line))
-            len = sizeof(line) - 1;
-        memcpy(line, row, len);
-        line[len] = '\0';
+        db_row(&view, line, sizeof(line));
 
-        int ok = strstr(line, cases[i].shown) != NULL
-              && strstr(line, cases[i].label) != NULL
+        char number = colour_before(line, cases[i].shown);
+        char label  = colour_before(line, cases[i].emoji);
+        int ok = strstr(line, cases[i].label) != NULL
               && (strcmp(cases[i].label, "LOUD") != 0 || strstr(line, "VERY") == NULL)
-              && row_colour(&view, "dB Level:") == cases[i].colour;
+              && number == cases[i].number
+              && label == cases[i].label_colour;
         if (!ok)
-            fprintf(stderr, "  %.2f dB: got \"%s\", colour %c\n",
-                    cases[i].db, line, row_colour(&view, "dB Level:"));
+            fprintf(stderr, "  %.2f dB: got \"%s\", number %c, label %c\n",
+                    cases[i].db, line, number, label);
         CHECK(ok);
     }
 
-    /* From a fresh start, the dB row is red exactly when the status is */
-    for (int tenth = 935; tenth <= 950; tenth++) {
+    /*
+     * From a fresh start at a steady level, the dB row is red when the
+     * status is, swept in 0.0005 dB steps.  The only exception is the
+     * documented sliver from a raw 93.9999 to 94.0012 dB, where the dB row
+     * is red a moment early.
+     */
+    int mismatches = 0;
+    for (int step = 0; step <= 600; step++) {
+        float db = 93.85f + step * 0.0005f;
+        if (db >= 93.9999f && db <= 94.0012f)
+            continue;
         DashboardView view = sample_view();
-        float db = tenth / 10.0f;
         view.db = db;
         view.dose = 0.0;
         view.time_left = dose_seconds_left(0.0, db);
-        CHECK((row_colour(&view, "dB Level:") == 'R') == (status_colour(&view) == 'R'));
+        db_row(&view, line, sizeof(line));
+        int db_red = strstr(line, "VERY LOUD") != NULL;
+        if (db_red != (status_colour(&view) == 'R')) {
+            if (mismatches++ < 3)
+                fprintf(stderr, "  %.4f dB: dB row red %d, status %c\n",
+                        db, db_red, status_colour(&view));
+        }
     }
+    CHECK(mismatches == 0);
 }
 
 /* main()'s step from a shared snapshot to the view the dashboard draws */

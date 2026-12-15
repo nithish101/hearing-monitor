@@ -185,7 +185,7 @@ The LEDs and the dashboard's status line come from the same function (`dose_aler
 | Less than 4 hours left at the current level (above 88 dB from a fresh start) | LOUD — LIMIT IN … | off | ON | off | off |
 | Anything else | OK | ON | off | off | off |
 
-Time left is compared as the dashboard shows it, rounded up to the second, so the first red frame reads "59m 59s", never "1h 0m 0s". With part of the day's dose already used, the time left runs out sooner, so these tiers start at lower levels. The Daily dose and Time Left rows use the same boundaries, and the dB row marks anything above 94 dB as VERY LOUD, judged on the level as printed.
+Time left is compared as the dashboard shows it, rounded up to the second, so the first red frame reads "59m 59s", never "1h 0m 0s". With part of the day's dose already used, the time left runs out sooner, so these tiers start at lower levels. The Daily dose and Time Left rows use the same boundaries, and the dB row marks a printed 94.0 dB and up as VERY LOUD.
 
 ## Project Structure
 
