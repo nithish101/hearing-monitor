@@ -28,6 +28,7 @@
  */
 
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,6 +102,21 @@ static void ignore_signal(int sig)
 #define SAME_REQUEST_SECONDS      0.3
 
 /*
+ * write_if_ready - write `text` to `fd` only if that cannot block
+ *
+ * The signal thread must never get stuck on a terminal or pipe that has
+ * stopped reading, or no later signal would be handled.
+ */
+static void write_if_ready(int fd, const char *text, size_t len)
+{
+    struct pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
+    if (poll(&p, 1, 0) == 1 && (p.revents & POLLOUT)) {
+        ssize_t ignored = write(fd, text, len);
+        (void)ignored;
+    }
+}
+
+/*
  * signal_thread_func - turn the first stop signal into shared_stop()
  *
  * Main wakes this thread with pthread_kill() when it is done.
@@ -137,6 +153,8 @@ static void *signal_thread_func(void *arg)
             continue;
 
         if (now - first_stop >= FORCE_EXIT_AFTER_SECONDS) {
+            /* Give the terminal its cursor back; stdio is skipped by _exit */
+            write_if_ready(STDOUT_FILENO, SHOW_CURSOR, sizeof(SHOW_CURSOR) - 1);
             _exit(128 + sig);
         } else if (now - first_stop >= SAME_REQUEST_SECONDS && !hinted) {
             /*
@@ -147,8 +165,7 @@ static void *signal_thread_func(void *arg)
             static const char hint[] =
                 "\nStill stopping. If it does not finish, press Ctrl-C again "
                 "in a couple of seconds to force quit.\n";
-            ssize_t ignored = write(STDERR_FILENO, hint, sizeof(hint) - 1);
-            (void)ignored;
+            write_if_ready(STDERR_FILENO, hint, sizeof(hint) - 1);
             hinted = 1;
         }
     }
@@ -388,7 +405,8 @@ int main(void)
     gpio_shutdown();
 
     allow_stop_signals();
-    display_summary(stdout, measured, final_dose, elapsed);
+    /* If the dashboard's output failed, the day's dose goes to stderr */
+    display_summary(output_error ? stderr : stdout, measured, final_dose, elapsed);
 
     if (failed) {
         fprintf(stderr, "Audio capture stopped because of an error (see above).\n");
