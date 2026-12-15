@@ -26,6 +26,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 
 #ifdef RASPBERRY_PI
@@ -62,6 +63,11 @@ float audio_level_db(double mean_square)
 
 #ifdef RASPBERRY_PI
 
+void audio_set_simulation_seed(uint32_t seed)
+{
+    (void)seed;
+}
+
 /*
  * capture_device - the ALSA device to open
  *
@@ -73,6 +79,30 @@ static const char *capture_device(void)
 {
     const char *device = getenv("HEARING_MONITOR_DEVICE");
     return (device && device[0]) ? device : ALSA_DEVICE;
+}
+
+/*
+ * plug_device - the device to suggest when `device` cannot give 16-bit
+ *               mono: the same card through ALSA's converting plug layer
+ *
+ * "hw:1,0" becomes "plughw:1,0"; anything else gets the default,
+ * "plughw:0,0", since only the user knows which card the mic is on.
+ */
+static void plug_device(const char *device, char *buf, size_t bufsize)
+{
+    if (strncmp(device, "hw:", 3) == 0)
+        snprintf(buf, bufsize, "plug%s", device);
+    else
+        snprintf(buf, bufsize, "%s", ALSA_DEVICE);
+}
+
+/* refuse_format - explain that a device cannot give 16-bit mono */
+static void refuse_format(const char *device)
+{
+    char plug[128];
+    plug_device(device, plug, sizeof(plug));
+    fprintf(stderr, "audio: ALSA device %s cannot capture 16-bit mono; "
+                    "set HEARING_MONITOR_DEVICE=%s to let ALSA convert\n", device, plug);
 }
 
 /*
@@ -109,8 +139,7 @@ static int alsa_init(snd_pcm_t **handle_out, unsigned int *rate_out)
         snd_pcm_hw_params_set_access(handle, params, SND_PCM_ACCESS_RW_INTERLEAVED) < 0 ||
         snd_pcm_hw_params_set_format(handle, params, SND_PCM_FORMAT_S16_LE) < 0 ||
         snd_pcm_hw_params_set_channels(handle, params, ALSA_CHANNELS) < 0) {
-        fprintf(stderr, "audio: ALSA device %s cannot capture 16-bit mono; "
-                        "use a plughw: device such as plughw:1,0\n", device);
+        refuse_format(device);
         snd_pcm_close(handle);
         return -1;
     }
@@ -136,8 +165,7 @@ static int alsa_init(snd_pcm_t **handle_out, unsigned int *rate_out)
     if (snd_pcm_hw_params_get_format(params, &format) < 0 || format != SND_PCM_FORMAT_S16_LE ||
         snd_pcm_hw_params_get_channels(params, &channels) < 0 || channels != ALSA_CHANNELS ||
         snd_pcm_hw_params_get_rate(params, &rate, &dir) < 0 || rate == 0) {
-        fprintf(stderr, "audio: ALSA device %s did not accept 16-bit mono; "
-                        "use a plughw: device such as plughw:1,0\n", device);
+        refuse_format(device);
         snd_pcm_close(handle);
         return -1;
     }
@@ -166,8 +194,8 @@ void *audio_thread_func(void *arg)
     snd_pcm_t *handle = NULL;
     unsigned int rate = 0;
 
+    /* alsa_init() has already said what went wrong */
     if (alsa_init(&handle, &rate) != 0) {
-        fprintf(stderr, "audio: ALSA init failed, thread exiting\n");
         shared_stop(shared, 1);
         return NULL;
     }
@@ -179,7 +207,7 @@ void *audio_thread_func(void *arg)
      */
     int16_t *buffer = calloc((size_t)ALSA_FRAMES * ALSA_CHANNELS, sizeof(int16_t));
     if (!buffer) {
-        fprintf(stderr, "audio: malloc failed\n");
+        fprintf(stderr, "audio: out of memory for the capture buffer\n");
         snd_pcm_close(handle);
         shared_stop(shared, 1);
         return NULL;
@@ -262,18 +290,25 @@ void *audio_thread_func(void *arg)
  *  SIMULATION: generate realistic dB values for testing
  * ══════════════════════════════════════════════════════════════════════ */
 
+/* Set by main() before the thread starts, so it needs no lock */
+static uint32_t simulation_seed = 0;
+
+void audio_set_simulation_seed(uint32_t seed)
+{
+    simulation_seed = seed;
+}
+
 void *audio_thread_func(void *arg)
 {
     SharedData *shared = (SharedData *)arg;
     SimState sim;
 
     /*
-     * HEARING_MONITOR_SEED replays the same simulated levels on every
-     * run, which keeps screenshots and bug reports reproducible.
+     * A fixed seed (HEARING_MONITOR_SEED) replays the same simulated
+     * levels on every run, which keeps screenshots and bug reports
+     * reproducible.
      */
-    uint32_t seed;
-    if (sim_parse_seed(getenv("HEARING_MONITOR_SEED"), &seed) != 0)
-        seed = (uint32_t)time(NULL);    /* main has already refused a bad value */
+    uint32_t seed = simulation_seed ? simulation_seed : (uint32_t)time(NULL);
     sim_init(&sim, seed);
 
     while (1) {

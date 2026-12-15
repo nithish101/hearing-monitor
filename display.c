@@ -254,7 +254,7 @@ void display_dashboard(FILE *out, const DashboardView *view)
     fflush(out);
 }
 
-void display_summary(FILE *out, double dose, double elapsed)
+void display_summary(FILE *out, int measured, double dose, double elapsed)
 {
     char dose_buf[32];
     char elapsed_buf[64];
@@ -262,7 +262,11 @@ void display_summary(FILE *out, double dose, double elapsed)
     format_duration(elapsed, elapsed_buf, sizeof(elapsed_buf));
 
     fputs("\n" BOLD CYAN "  Hearing Strain Monitor stopped." RESET "\n", out);
-    fprintf(out, DIM "  Final noise dose: %s of the daily limit\n" RESET, dose_buf);
+    if (measured)
+        fprintf(out, "  " DIM "Final noise dose:" RESET " %s%s" RESET DIM " of the daily limit" RESET "\n",
+                dose_color(dose), dose_buf);
+    else
+        fputs(DIM "  No readings were taken, so there is no dose to report." RESET "\n", out);
     fprintf(out, DIM "  Total monitoring time: %s\n" RESET, elapsed_buf);
     fflush(out);
 }

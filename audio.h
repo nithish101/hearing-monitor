@@ -9,6 +9,8 @@
 #ifndef AUDIO_H
 #define AUDIO_H
 
+#include <stdint.h>
+
 #include "shared.h"
 
 /*
@@ -32,6 +34,15 @@
  * @return             Level in dB SPL
  */
 float audio_level_db(double mean_square);
+
+/*
+ * audio_set_simulation_seed - choose the simulation's random seed
+ *
+ * main() parses HEARING_MONITOR_SEED once and passes the result here
+ * before starting the audio thread.  0, the default, seeds from the
+ * clock, so each run differs.  Has no effect in the Pi build.
+ */
+void audio_set_simulation_seed(uint32_t seed);
 
 /*
  * audio_thread_func - Producer thread entry point

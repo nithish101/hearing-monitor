@@ -73,7 +73,11 @@ void display_dashboard(FILE *out, const DashboardView *view);
 
 /*
  * display_summary - print the final dose and monitoring time on exit
+ *
+ * @param measured  0 if no reading was ever processed (for example the
+ *                  microphone failed at once): then no dose is reported,
+ *                  rather than a 0.00% that was never measured
  */
-void display_summary(FILE *out, double dose, double elapsed);
+void display_summary(FILE *out, int measured, double dose, double elapsed);
 
 #endif /* DISPLAY_H */

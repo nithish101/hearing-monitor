@@ -171,12 +171,16 @@ int main(void)
 
     /* ── Check options before anything starts ────────────────────── */
 #ifndef RASPBERRY_PI
+    /* Unset or empty means a different run each time */
     const char *seed_text = getenv("HEARING_MONITOR_SEED");
-    uint32_t seed;
-    if (seed_text && seed_text[0] && sim_parse_seed(seed_text, &seed) != 0) {
-        fprintf(stderr, "error: HEARING_MONITOR_SEED must be a whole number "
-                        "from 1 to 4294967295, not \"%s\"\n", seed_text);
-        return 2;
+    if (seed_text && seed_text[0]) {
+        uint32_t seed;
+        if (sim_parse_seed(seed_text, &seed) != 0) {
+            fprintf(stderr, "error: HEARING_MONITOR_SEED must be a whole number "
+                            "from 1 to 4294967295, not \"%s\"\n", seed_text);
+            return 2;
+        }
+        audio_set_simulation_seed(seed);
     }
 #endif
 
@@ -275,13 +279,14 @@ int main(void)
 
     /* Both workers have exited, so these reads need no lock */
     int    failed     = shared.failed;
+    int    measured   = shared.processed > 0;
     double final_dose = shared.dose;
 
     shared_destroy(&shared);
 
     gpio_shutdown();
 
-    display_summary(stdout, final_dose, elapsed);
+    display_summary(stdout, measured, final_dose, elapsed);
 
     if (failed) {
         fprintf(stderr, "Audio capture stopped because of an error (see above).\n");

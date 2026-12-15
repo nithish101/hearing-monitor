@@ -474,6 +474,44 @@ static void test_view_from_snapshot(void)
     CHECK(view.reading_age == 1.5);
 }
 
+/* Render the exit summary without ANSI escape sequences */
+static void render_summary(int measured, double dose, char *text, size_t size)
+{
+    FILE *out = tmpfile();
+    CHECK(out != NULL);
+    text[0] = '\0';
+    if (!out)
+        return;
+    display_summary(out, measured, dose, 125.0);
+    rewind(out);
+    size_t n = 0;
+    int c;
+    while ((c = fgetc(out)) != EOF && n + 1 < size) {
+        if (c == '\033') {
+            while ((c = fgetc(out)) != EOF && !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')))
+                ;
+            continue;
+        }
+        text[n++] = (char)c;
+    }
+    text[n] = '\0';
+    fclose(out);
+}
+
+/* The summary never reports a dose that was never measured */
+static void test_summary(void)
+{
+    char text[2048];
+    render_summary(1, 42.5, text, sizeof(text));
+    CHECK(strstr(text, "Final noise dose: 42.5% of the daily limit") != NULL);
+    CHECK(strstr(text, "Total monitoring time: 2m 5s") != NULL);
+
+    render_summary(0, 0.0, text, sizeof(text));
+    CHECK(strstr(text, "No readings were taken") != NULL);
+    CHECK(strstr(text, "0.00%") == NULL);
+    CHECK(strstr(text, "Total monitoring time: 2m 5s") != NULL);
+}
+
 int main(void)
 {
     test_format_duration();
@@ -493,5 +531,6 @@ int main(void)
     test_textbook_day_reaches_the_limit();
     test_status_matches_leds();
     test_view_from_snapshot();
+    test_summary();
     return check_report("test_display");
 }
