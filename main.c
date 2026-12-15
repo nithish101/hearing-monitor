@@ -27,6 +27,7 @@
  *      joins them, from a dedicated signal thread
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,6 +143,18 @@ static void block_stop_signals(void)
     sigaction(SIGINT,  &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGHUP,  &sa, NULL);
+
+    /*
+     * A closed output (`| head`, a dead `tee`) must not kill the program
+     * with SIGPIPE before it can turn the LEDs off: the write fails with
+     * EPIPE instead and the display loop stops cleanly.  Nothing else
+     * handles it: pigpio's own handlers are off (PI_CFG_NOSIGHANDLER).
+     */
+    struct sigaction ign;
+    memset(&ign, 0, sizeof(ign));
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    sigaction(SIGPIPE, &ign, NULL);
 }
 
 /*
@@ -248,6 +261,7 @@ int main(void)
      * once.  If no reading comes, it redraws after DISPLAY_MAX_WAIT_US.
      */
     unsigned long shown = 0;
+    int output_error = 0;   /* errno of a failed dashboard write, or 0 */
     while (1) {
         pthread_mutex_lock(&shared.lock);
         int running = shared.running;
@@ -258,7 +272,14 @@ int main(void)
         SharedSnapshot snap;
         shared_snapshot(&shared, &snap);
         dashboard_view_update(&view, &snap, monotonic_seconds(), started);
+        errno = 0;
         display_dashboard(stdout, &view);
+        if (ferror(stdout)) {
+            /* Nobody can see the dashboard any more: stop as for Ctrl-C */
+            output_error = errno ? errno : EIO;
+            shared_stop(&shared, 0);
+            break;
+        }
 
         /* ── Drive GPIO indicators ───────────────────────────────── */
         gpio_update(view.has_reading, view.dose, view.time_left);
@@ -290,6 +311,14 @@ int main(void)
 
     if (failed) {
         fprintf(stderr, "Audio capture stopped because of an error (see above).\n");
+        return 1;
+    }
+    if (output_error == EPIPE) {
+        fputs("Output closed, so monitoring stopped.\n", stderr);
+        return 0;
+    }
+    if (output_error) {
+        fprintf(stderr, "error: cannot write the dashboard: %s\n", strerror(output_error));
         return 1;
     }
     return 0;

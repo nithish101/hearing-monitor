@@ -3,7 +3,8 @@
 #
 # Checks that SIGINT, SIGTERM and SIGHUP each end the program cleanly
 # (exit status 0, summary printed) and quickly (within 100 ms), that a
-# SIGTERM and SIGHUP sent together still give a clean stop, and, for the
+# SIGTERM and SIGHUP sent together still give a clean stop, that a closed
+# output (`| head`) stops it cleanly too, and, for the
 # simulation build, that a mistyped HEARING_MONITOR_SEED is refused.
 #
 # Each signal is sent after a random delay, so a slow stop cannot hide by
@@ -40,6 +41,9 @@ stop_with SIGINT  INT
 stop_with SIGTERM TERM
 stop_with SIGHUP  HUP
 stop_with "SIGTERM and SIGHUP together" TERM HUP
+
+# Output piped into something that exits must stop it cleanly, not kill it
+perl "$HERE/closed_output.pl" "$BIN" || status=1
 
 # A mistyped seed must stop the program with status 2 before it starts
 if [ "$MODE" = sim ]; then
