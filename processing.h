@@ -1,9 +1,9 @@
 /*
- * processing.h - Strain computation (consumer) thread interface
+ * processing.h - Noise dose (consumer) thread interface
  *
  * Declares the entry point for the processing thread.
  * The thread reads dB samples from the shared buffer and computes
- * cumulative strain, normalized score, and time-to-threshold.
+ * the noise dose and the time left until it reaches the daily limit.
  */
 
 #ifndef PROCESSING_H
@@ -19,15 +19,17 @@
  *
  * Behavior:
  *   1. Lock the mutex
- *   2. If updated flag is set:
- *      a. Read db value
- *      b. Accumulate strain:  strain += db * dt
- *      c. Normalize score:    score = (strain / threshold) * 100, capped at 100
- *      d. Estimate time left: time_left = (threshold - strain) / db
+ *   2. Wait on shared->changed until updated is set or running is cleared
+ *   3. If running was cleared, unlock and return
+ *   4. Otherwise:
+ *      a. Read db and sample_time
+ *      b. Add the dose for the time since the previous reading
+ *      c. Estimate the time left until the dose reaches 100%
+ *      d. Record which reading these results came from (processed,
+ *         processed_db, processed_time), so shared_snapshot() never
+ *         pairs a new level with an old dose
  *      e. Clear updated flag
- *   3. Unlock the mutex
- *   4. Sleep briefly
- *   5. Repeat until shared->running == 0
+ *   5. Repeat from step 2
  */
 void *processing_thread_func(void *arg);
 

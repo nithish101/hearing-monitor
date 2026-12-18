@@ -1,93 +1,83 @@
 /*
- * processing.c - Strain Computation (Consumer) Thread
+ * processing.c - Noise Dose (Consumer) Thread
  *
  * This module implements the consumer side of the producer-consumer pattern.
- * It reads dB samples deposited by the audio thread and computes:
+ * It reads dB samples deposited by the audio thread and keeps:
  *
- *   1. Cumulative strain   — strain += db × dt  (energy-over-time model)
- *   2. Normalized score    — (strain / threshold) × 100, capped at 100
- *   3. Time-to-threshold   — (threshold - strain) / db, with edge-case handling
+ *   1. The noise dose      — the share of the day's NIOSH allowance used so
+ *                            far, as a percentage (see dose.h)
+ *   2. Time to the limit   — how long until the dose reaches 100% at the
+ *                            loudest level of the last 30 s (LevelHold),
+ *                            so a noisy room gives a steady estimate
+ *
+ * Each reading counts for the measured time since the previous one
+ * (capped, see dose_interval_seconds), so drift in the sampling loop
+ * does not make the dose run fast or slow.
  *
  * The "updated" flag in SharedData acts as a single-slot buffer indicator:
  * the consumer only processes when the producer has written a fresh sample.
  * This avoids double-counting the same dB reading.
  *
  * Concurrency notes:
- *   - All reads of shared->db and writes to shared->strain / score / time_left
- *     are performed under the mutex.
- *   - The consumer polls at ~100 ms intervals (much faster than the 1 Hz
- *     producer) so it picks up new samples promptly without busy-waiting.
+ *   - All reads of shared->db / sample_time and writes to shared->dose /
+ *     time_left / processed* are performed under the mutex, so a
+ *     shared_snapshot() always sees a dose with the level it came from.
+ *   - The consumer sleeps on the shared->changed condition variable until
+ *     the producer broadcasts a new sample or shutdown clears running, so
+ *     it neither polls nor busy-waits.  pthread_cond_wait re-checks the
+ *     predicate in a loop because condition variables can wake spuriously.
  */
 
-#include <stdio.h>
-#include <unistd.h>
-#include <math.h>
-
+#include "dose.h"
+#include "gpio.h"
 #include "processing.h"
-
-/* ── Constants ──────────────────────────────────────────────────────── */
-
-#define DT              1.0f            /* time step in seconds                */
-#define POLL_INTERVAL   100000          /* 100 ms polling interval (µs)        */
-#define INFINITY_TIME   99999.0f        /* sentinel for "effectively forever"  */
 
 /* ── Thread Entry Point ─────────────────────────────────────────────── */
 
 void *processing_thread_func(void *arg)
 {
     SharedData *shared = (SharedData *)arg;
+    double previous_time = -1.0;        /* no reading yet */
+    LevelHold hold;                     /* loudest recent reading */
+    level_hold_init(&hold);
+
+    pthread_mutex_lock(&shared->lock);
 
     while (1) {
-        pthread_mutex_lock(&shared->lock);
+        /* Sleep until there is a new sample or it is time to stop */
+        while (shared->running && !shared->updated)
+            pthread_cond_wait(&shared->changed, &shared->lock);
 
-        if (!shared->running) {
-            pthread_mutex_unlock(&shared->lock);
+        if (!shared->running)
             break;
-        }
 
-        if (shared->updated) {
-            float db = shared->db;
+        double db = shared->db;
+        double seconds = dose_interval_seconds(previous_time,
+                                               shared->sample_time,
+                                               SAMPLE_INTERVAL_S);
+        previous_time = shared->sample_time;
 
-            /* ── Strain accumulation ──────────────────────────────── */
-            /*
-             *  strain += db × dt
-             *
-             * This is a simplified energy-dose model: louder sounds
-             * contribute proportionally more strain per unit time.
-             * A proper model would use 10^(db/10) weighting, but
-             * the linear model is easier to explain in interviews
-             * and still demonstrates the systems design concepts.
-             */
-            shared->strain += db * DT;
+        double dose = dose_add(shared->dose, db, seconds);
+        double loudest = level_hold_add(&hold, shared->sample_time, db);
+        double time_left = dose_seconds_left(dose, loudest);
 
-            /* ── Normalize to 0–100 score ─────────────────────────── */
-            shared->score = (shared->strain / STRAIN_THRESHOLD) * 100.0f;
-            if (shared->score > 100.0f)
-                shared->score = 100.0f;
+        /* Record which reading these results belong to, and wake the display */
+        shared_publish_result(shared, (float)db, shared->sample_time,
+                              dose, time_left);
 
-            /* ── Time-to-threshold estimate ───────────────────────── */
-            if (shared->score >= 100.0f) {
-                /* Already at or past threshold */
-                shared->time_left = 0.0f;
-            } else if (db < 1.0f) {
-                /* Near-silent: threshold effectively unreachable */
-                shared->time_left = INFINITY_TIME;
-            } else {
-                /*
-                 * Estimate assuming current dB level persists:
-                 *   remaining_strain = threshold - current_strain
-                 *   time = remaining_strain / db        (seconds)
-                 */
-                shared->time_left = (STRAIN_THRESHOLD - shared->strain) / db;
-            }
+        shared->updated = 0;            /* mark sample as consumed */
 
-            shared->updated = 0;        /* mark sample as consumed */
-        }
-
+        /*
+         * The LEDs and buzzer are driven here, once per reading, and not by
+         * the display loop: a terminal or pipe that stops reading blocks
+         * the dashboard's writes, and must not freeze the indicators while
+         * the dose keeps rising.
+         */
         pthread_mutex_unlock(&shared->lock);
-
-        usleep(POLL_INTERVAL);
+        gpio_update(1, dose, time_left);
+        pthread_mutex_lock(&shared->lock);
     }
 
+    pthread_mutex_unlock(&shared->lock);
     return NULL;
 }

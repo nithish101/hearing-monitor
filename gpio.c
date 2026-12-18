@@ -5,7 +5,8 @@
  * Raspberry Pi's GPIO header.  Uses the pigpio library for reliable
  * timing and pin control.
  *
- * On non-Pi builds, all functions compile as no-ops.
+ * Off the Pi, gpio_init, gpio_update and gpio_shutdown are no-ops;
+ * gpio_pattern, which picks the indicators, is built everywhere.
  *
  * Wiring (BCM pin numbering):
  *   GPIO 17 (pin 11) → Green LED  (anode) → 330Ω → GND
@@ -36,6 +37,14 @@ static void all_off(void)
 
 int gpio_init(void)
 {
+    /*
+     * pigpio installs its own handlers for most signals, which would end
+     * the program without the clean shutdown in main.c.  Turn them off:
+     * main.c already blocks the stop signals before this runs, and the
+     * helper threads pigpio starts inherit that mask.
+     */
+    gpioCfgSetInternals(gpioCfgGetInternals() | PI_CFG_NOSIGHANDLER);
+
     if (gpioInitialise() < 0) {
         fprintf(stderr, "gpio: pigpio init failed (run as root?)\n");
         return -1;
@@ -60,26 +69,15 @@ void gpio_shutdown(void)
     }
 }
 
-void gpio_update(float score)
+void gpio_update(int has_reading, double dose_percent, double time_left)
 {
     if (!gpio_ready) return;
 
-    all_off();
-
-    if (score >= 100.0f) {
-        /* Threshold reached: red LED + buzzer */
-        gpioWrite(GPIO_LED_RED, 1);
-        gpioWrite(GPIO_BUZZER,  1);
-    } else if (score >= ALERT_DANGER) {
-        /* Danger zone: red LED only */
-        gpioWrite(GPIO_LED_RED, 1);
-    } else if (score >= ALERT_WARNING) {
-        /* Warning: yellow LED */
-        gpioWrite(GPIO_LED_YELLOW, 1);
-    } else {
-        /* Safe: green LED */
-        gpioWrite(GPIO_LED_GREEN, 1);
-    }
+    GpioPattern p = gpio_pattern(has_reading, dose_percent, time_left);
+    gpioWrite(GPIO_LED_GREEN,  (unsigned)p.green);
+    gpioWrite(GPIO_LED_YELLOW, (unsigned)p.yellow);
+    gpioWrite(GPIO_LED_RED,    (unsigned)p.red);
+    gpioWrite(GPIO_BUZZER,     (unsigned)p.buzzer);
 }
 
 #else /* !RASPBERRY_PI — stubs */
@@ -88,6 +86,37 @@ void gpio_update(float score)
 
 int  gpio_init(void)           { return 0; }
 void gpio_shutdown(void)       { }
-void gpio_update(float score)  { (void)score; }
+void gpio_update(int has_reading, double dose_percent, double time_left)
+{
+    (void)has_reading; (void)dose_percent; (void)time_left;
+}
 
 #endif /* RASPBERRY_PI */
+
+/* ── Indicator rules (every platform) ───────────────────────────────── */
+
+GpioPattern gpio_pattern(int has_reading, double dose_percent, double time_left)
+{
+    GpioPattern p = { 0, 0, 0, 0 };
+
+    switch (dose_alert(has_reading, dose_percent, time_left)) {
+    case DOSE_ALERT_WAITING:
+        break;
+    case DOSE_ALERT_OK:
+        p.green = 1;
+        break;
+    case DOSE_ALERT_CAUTION:
+    case DOSE_ALERT_WARNING:
+        p.yellow = 1;
+        break;
+    case DOSE_ALERT_SOON:
+    case DOSE_ALERT_DANGER:
+        p.red = 1;
+        break;
+    case DOSE_ALERT_LIMIT:
+        p.red = 1;
+        p.buzzer = 1;
+        break;
+    }
+    return p;
+}

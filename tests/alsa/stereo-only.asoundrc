@@ -1,0 +1,12 @@
+# A capture device that only offers two channels, like a raw "hw:" device
+# for an I2S microphone.  CI points HEARING_MONITOR_DEVICE at it to check
+# that the Pi build refuses a format its buffer cannot hold.
+pcm.stereoonly {
+    type multi
+    slaves.a.pcm "null"
+    slaves.a.channels 2
+    bindings.0.slave a
+    bindings.0.channel 0
+    bindings.1.slave a
+    bindings.1.channel 1
+}

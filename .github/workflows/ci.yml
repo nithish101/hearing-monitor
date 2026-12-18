@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build with warnings as errors
+        run: make CC=${{ matrix.cc }} CFLAGS="-Wall -Wextra -Wpedantic -std=c11 -O2 -Werror"
+
+      - name: Tests with AddressSanitizer and UBSan
+        run: timeout -k 5 300 make test CC=${{ matrix.cc }}
+
+      - name: Simulation stops cleanly on SIGINT, SIGTERM and SIGHUP
+        run: timeout -k 5 60 make smoke
+
+  thread-sanitizer:
+    name: Tests with ThreadSanitizer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # TSan cannot map its shadow memory with the runner kernel's default
+      # address randomization (vm.mmap_rnd_bits=32), so lower it.
+      - name: Allow ThreadSanitizer's memory layout
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Tests with ThreadSanitizer
+        run: timeout -k 5 300 make test SANITIZE=thread
+
+  raspberry-pi:
+    name: Raspberry Pi build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: Build the Pi version (ALSA + pigpio stand-in)
+        run: make pi-check
+
+      # The runner has no microphone, so the Pi build must report the
+      # capture error and exit with status 1 instead of showing 0 dB.
+      # It must also stop at once, not after the display loop's next frame.
+      - name: Missing microphone stops with an error
+        run: |
+          set +e
+          start=$(perl -MTime::HiRes=time -e 'printf "%d", time() * 1000')
+          timeout -k 5 10 ./tests/bin/hearing_monitor_pi > run.log 2> err.log
+          status=$?
+          ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time() * 1000') - start ))
+          set -e
+          cat err.log
+          if [ "$status" -ne 1 ]; then
+            echo "expected exit status 1, got $status"
+            exit 1
+          fi
+          grep -q "Audio capture stopped because of an error" err.log
+          grep -a -q "No readings were taken" run.log
+          echo "stopped in ${ms} ms"
+          if [ "$ms" -gt 300 ]; then
+            echo "took ${ms} ms to stop, limit 300 ms"
+            exit 1
+          fi
+
+      # A device that cannot give 16-bit mono must be refused, not read
+      # into a buffer sized for it.
+      - name: Device without 16-bit mono is refused
+        run: |
+          cp tests/alsa/stereo-only.asoundrc ~/.asoundrc
+          set +e
+          HEARING_MONITOR_DEVICE=stereoonly timeout -k 5 10 \
+            ./tests/bin/hearing_monitor_pi > run.log 2> err.log
+          status=$?
+          set -e
+          rm ~/.asoundrc
+          cat err.log
+          if [ "$status" -ne 1 ]; then
+            echo "expected exit status 1, got $status"
+            exit 1
+          fi
+          grep -q "cannot capture 16-bit mono" err.log
+
+      # ALSA's "null" device captures silence, which runs the real capture
+      # loop end to end: readings arrive, sit at the 30 dB floor, add no
+      # dose, and Ctrl-C stops the program cleanly.
+      - name: Capture loop runs against ALSA's null device
+        run: |
+          HEARING_MONITOR_DEVICE=null timeout --preserve-status --signal=INT -k 5 4 \
+            ./tests/bin/hearing_monitor_pi > run.log
+          sed 's/\x1b\[[0-9;]*m//g' run.log > plain.log
+          grep -a -q "30.0 *dB" plain.log
+          grep -a -q "Final noise dose: 0.00%" plain.log
+
+      # The real pigpio starts helper threads in gpioInitialise().  With
+      # PIGPIO_STUB_THREADS=1 the stand-in does the same and succeeds, so
+      # this checks that none of those threads can swallow a stop signal.
+      - name: Stop signals still work while GPIO runs its own threads
+        run: |
+          PIGPIO_STUB_THREADS=1 HEARING_MONITOR_DEVICE=null timeout -k 5 60 \
+            tests/smoke.sh ./tests/bin/hearing_monitor_pi pi
+
+  macos:
+    name: Build and test (macOS)
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # macOS has no pthread_condattr_setclock, so shared.c takes its own
+      # relative-wait path there; build and test it on a real Mac.
+      - name: Build with warnings as errors
+        run: make CFLAGS="-Wall -Wextra -Wpedantic -std=c11 -O2 -Werror"
+
+      - name: Tests with AddressSanitizer and UBSan
+        run: make test
+
+      # macOS waits with its own relative timed wait, so check signals
+      # stop the program there too.
+      - name: Simulation stops cleanly on SIGINT, SIGTERM and SIGHUP
+        run: make smoke
